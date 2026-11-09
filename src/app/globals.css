@@ -1,0 +1,60 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --background: #f8fafc; /* slate-50 light background */
+  --foreground: #0f172a; /* slate-900 */
+  --card: #ffffff;       /* pure white card */
+  --card-foreground: #0f172a;
+  --border: #e2e8f0;     /* slate-200 */
+  --muted: #f1f5f9;      /* slate-100 */
+  --muted-foreground: #64748b; /* slate-500 */
+  --accent: #4f46e5;     /* indigo-600 */
+  --accent-foreground: #ffffff;
+  --destructive: #e11d48; /* rose-600 */
+  --destructive-foreground: #ffffff;
+  --sidebar-bg: #ffffff;
+}
+
+.dark {
+  --background: #020617; /* slate-950 dark background */
+  --foreground: #f8fafc; /* slate-50 */
+  --card: #0f172a;       /* slate-900 */
+  --card-foreground: #f8fafc;
+  --border: #1e293b;     /* slate-800 */
+  --muted: #1e293b;      /* slate-800 */
+  --muted-foreground: #94a3b8; /* slate-400 */
+  --accent: #4f46e5;
+  --accent-foreground: #ffffff;
+  --destructive: #e11d48;
+  --destructive-foreground: #ffffff;
+  --sidebar-bg: #020617;
+}
+
+body {
+  background-color: var(--background);
+  color: var(--foreground);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  overflow-x: hidden;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+/* Custom scrollbar for light and dark */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--background);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--muted-foreground);
+}
