@@ -1,0 +1,321 @@
+// Prisma schema for Sentinel Desk
+// Multitenant SOC with strict Organisation Isolation, Authentication & Ingestion API
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  ANALYST
+}
+
+enum Severity {
+  CRITICAL
+  HIGH
+  MEDIUM
+  LOW
+  INFO
+}
+
+enum AlertStatus {
+  OPEN
+  INVESTIGATING
+  RESOLVED
+}
+
+enum EventAction {
+  BLOCKED
+  ALLOWED
+  ALERTED
+}
+
+// -------------------------------------------------------------
+// ORGANISATIONS & TENANT MEMBERSHIPS
+// -------------------------------------------------------------
+
+model Organisation {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String   @unique
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  memberships   Membership[]
+  eventSources  EventSource[]
+  events        SecurityEvent[]
+  alerts        SecurityAlert[]
+  alertNotes    AlertNote[]
+  auditRecords  AuditRecord[]
+  notificationConfig     NotificationConfig?
+  notificationDeliveries NotificationDelivery[]
+
+  @@index([slug])
+}
+
+model User {
+  id                  String    @id @default(cuid())
+  email               String    @unique
+  name                String
+  passwordHash        String?   // Bcrypt hash
+  mfaEnabled          Boolean   @default(false)
+  mfaSecret           String?   // TOTP secret for administrators
+  failedLoginAttempts Int       @default(0)
+  lockedUntil         DateTime?
+  lastLoginAt         DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  memberships         Membership[]
+  assignedAlerts      SecurityAlert[]      @relation("AssignedAnalyst")
+  authoredNotes       AlertNote[]
+  auditRecords        AuditRecord[]
+  passwordResetTokens PasswordResetToken[]
+
+  @@index([email])
+}
+
+model Membership {
+  id             String       @id @default(cuid())
+  userId         String
+  organisationId String
+  role           Role         @default(ANALYST)
+  createdAt      DateTime     @default(now())
+
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, organisationId])
+  @@index([organisationId])
+  @@index([userId])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  tokenHash String    @unique // SHA-256 hash of single-use recovery token
+  userId    String
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([tokenHash])
+  @@index([userId])
+}
+
+model SessionRevocation {
+  id        String   @id @default(cuid())
+  sessionId String   @unique
+  userId    String
+  revokedAt DateTime @default(now())
+  expiresAt DateTime
+
+  @@index([sessionId])
+  @@index([userId])
+}
+
+// -------------------------------------------------------------
+// EVENT SOURCES (Connected Customer Applications)
+// -------------------------------------------------------------
+
+model EventSource {
+  id             String       @id @default(cuid())
+  organisationId String
+  name           String       // e.g. "auth-service", "vpn-gateway", "aws-cloudtrail"
+  type           String       // e.g. "IDP", "CLOUD_TRAIL", "VPN", "BASTION"
+  apiKeyHash     String       @unique // SHA-256 hash of ingestion Bearer token - never raw
+  keyPrefix      String?      // e.g. "snt_ingest_auth_4f2a" for safe display
+  status         String       @default("ACTIVE") // ACTIVE, REVOKED, EXPIRED
+  expiresAt      DateTime?    // Optional key expiry
+  revokedAt      DateTime?    // Null until revoked
+  lastHeartbeat  DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  events         SecurityEvent[]
+
+  @@unique([organisationId, name])
+  @@index([organisationId])
+}
+
+// -------------------------------------------------------------
+// SECURITY TELEMETRY EVENTS
+// -------------------------------------------------------------
+
+model SecurityEvent {
+  id             String       @id @default(cuid())
+  organisationId String
+  eventSourceId  String
+  sourceEventId  String?      // Client-provided event UUID for idempotency
+  occurredAt     DateTime     @default(now()) // Timestamp when event occurred on client
+  receivedAt     DateTime     @default(now()) // Timestamp when Sentinel Desk received the payload
+  timestamp      DateTime     @default(now()) // Backwards-compatible alias to occurredAt
+  eventType      String       // e.g. "auth.login.failed", "iam.privilege.escalated"
+  account        String       // Target account or user ID
+  sourceIp       String
+  severity       Severity     @default(INFO)
+  action         EventAction  @default(ALLOWED)
+  userAgent      String?
+  location       String?
+  metadata       Json?        // Sanitized structured attributes (Secrets REDACTED)
+
+  alertId        String?      // Associated alert if grouped into an incident
+
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  eventSource    EventSource  @relation(fields: [eventSourceId], references: [id], onDelete: Cascade)
+  alert          SecurityAlert? @relation(fields: [alertId], references: [id], onDelete: SetNull)
+
+  // Duplicate prevention constraint: same event ID from same source cannot be inserted twice
+  @@unique([eventSourceId, sourceEventId])
+
+  // Critical composite indexes for fast tenant-scoped filtering
+  @@index([organisationId, timestamp(sort: Desc)])
+  @@index([organisationId, occurredAt(sort: Desc)])
+  @@index([organisationId, account])
+  @@index([organisationId, eventType])
+  @@index([organisationId, severity])
+  @@index([organisationId, eventSourceId])
+}
+
+// -------------------------------------------------------------
+// INCIDENT ALERTS
+// -------------------------------------------------------------
+
+model SecurityAlert {
+  id                 String       @id @default(cuid())
+  organisationId     String
+  title              String
+  description        String
+  severity           Severity     @default(HIGH)
+  status             AlertStatus  @default(OPEN)
+  detectionRule      String       // e.g. "RULE_FAILED_LOGINS_THRESHOLD_5_IN_5MIN"
+  account            String
+  source             String
+  matchedEventsCount Int          @default(1)
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+
+  assignedToId       String?
+  assignedTo         User?        @relation("AssignedAnalyst", fields: [assignedToId], references: [id], onDelete: SetNull)
+  organisation       Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  // Stage 6: Resolution & Controlled Reopening metadata
+  resolutionReason   String?      // CONFIRMED_INCIDENT, FALSE_POSITIVE, EXPECTED_ACTIVITY
+  resolutionNotes    String?
+  resolvedAt         DateTime?
+  resolvedById       String?
+  reopenReason       String?      // Mandatory explanation for controlled reopening
+  reopenedAt         DateTime?
+  reopenedById       String?
+
+  events             SecurityEvent[]
+  notes              AlertNote[]
+  notifications      NotificationDelivery[]
+
+  @@index([organisationId, status])
+  @@index([organisationId, createdAt(sort: Desc)])
+  @@index([organisationId, severity])
+}
+
+// -------------------------------------------------------------
+// INVESTIGATION NOTES
+// -------------------------------------------------------------
+
+model AlertNote {
+  id             String       @id @default(cuid())
+  organisationId String
+  alertId        String
+  authorId       String
+  content        String
+  createdAt      DateTime     @default(now())
+
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  alert          SecurityAlert @relation(fields: [alertId], references: [id], onDelete: Cascade)
+  author         User         @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([organisationId, alertId])
+}
+
+// -------------------------------------------------------------
+// APPEND-ONLY, TAMPER-EVIDENT AUDIT HISTORY (Stage 6)
+// NOTE: An ordinary database administrator can modify database rows
+// without independent storage guarantees (such as WORM storage or an external log vault).
+// Sentinel Desk provides defense-in-depth with SHA-256 cryptographic hash chains
+// and PostgreSQL append-only trigger enforcement.
+// -------------------------------------------------------------
+
+model AuditRecord {
+  id             String       @id @default(cuid())
+  organisationId String
+  userId         String?      // Null if action was triggered by automated system worker
+  action         String       // e.g. "ALERT_STATUS_CHANGED", "USER_ROLE_CHANGED", "CREDENTIAL_ROTATED"
+  targetType     String       // e.g. "ALERT", "USER", "EVENT_SOURCE", "DETECTION_RULE", "EXPORT"
+  targetId       String
+  details        Json?        // Sanitized state snapshot (secrets NEVER logged)
+  ipAddress      String?
+  createdAt      DateTime     @default(now())
+
+  // Tamper-Evident Cryptographic Hash Chain
+  previousHash   String?      // SHA-256 hash of previous audit record in tenant chain
+  recordHash     String?      // Cryptographic seal: sha256(prevHash + id + orgId + action + target + time + details)
+
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  user           User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([organisationId, createdAt(sort: Desc)])
+}
+
+// -------------------------------------------------------------
+// STAGE 7: NOTIFICATIONS & MONITORING HEALTH
+// -------------------------------------------------------------
+
+enum DeliveryStatus {
+  PENDING
+  DELIVERED
+  RETRYING
+  FAILED
+}
+
+model NotificationConfig {
+  id             String   @id @default(cuid())
+  organisationId String   @unique
+  channel        String   @default("EMAIL")
+  enabled        Boolean  @default(true)
+  recipient      String   @default("soc-alerts@sentineldesk.internal")
+  minSeverity    Severity @default(HIGH)
+  includeMinimal Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+}
+
+model NotificationDelivery {
+  id             String         @id @default(cuid())
+  organisationId String
+  alertId        String
+  channel        String         @default("EMAIL")
+  recipient      String
+  subject        String
+  payloadSnippet String         // Sanitized summary with minimal sensitive detail
+  status         DeliveryStatus @default(PENDING)
+  attempts       Int            @default(1)
+  maxAttempts    Int            @default(3)
+  errorReason    String?
+  deliveredAt    DateTime?
+  lastAttemptAt  DateTime       @default(now())
+  createdAt      DateTime       @default(now())
+
+  organisation   Organisation   @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  alert          SecurityAlert  @relation(fields: [alertId], references: [id], onDelete: Cascade)
+
+  @@index([organisationId, status])
+  @@index([organisationId, createdAt(sort: Desc)])
+}

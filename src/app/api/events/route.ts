@@ -1,0 +1,340 @@
+import { NextRequest, NextResponse } from "next/server";
+import { getTenantEvents } from "@/lib/tenant/scoped-queries";
+import { verifyServerTenantMembership, TenantAccessDeniedError } from "@/lib/tenant/context";
+import { verifyIngestionToken } from "@/lib/ingestion/credentials";
+import { validateIngestionPayload, MAX_PAYLOAD_BYTES } from "@/lib/ingestion/validation";
+import { sanitizeMetadata } from "@/lib/ingestion/sanitization";
+import { checkSourceIngestionQuota } from "@/lib/ingestion/rate-limit";
+import { prisma, isDatabaseConnected } from "@/lib/prisma";
+import { evaluateBruteForceDetection } from "@/lib/detection/engine";
+import { memoryStore } from "@/lib/detection/memory-store";
+import { recordIngestionFailure, updateSourceHeartbeat } from "@/lib/health/monitoring";
+
+export const dynamic = "force-dynamic";
+
+// In-memory idempotency deduplication tracker for offline / demo mode
+const memoryIngestedEventKeys = new Set<string>();
+
+/**
+ * GET /api/events
+ * Authenticated dashboard explorer endpoint: fetches logs scoped to organisationId
+ */
+export async function GET(req: NextRequest) {
+  try {
+    const { searchParams } = new URL(req.url);
+    const orgId = searchParams.get("orgId") || "org_acme_corp";
+    const severity = searchParams.get("severity") || undefined;
+    const source = searchParams.get("source") || undefined;
+    const search = searchParams.get("search") || undefined;
+    const userId = searchParams.get("userId") || "usr_analyst_alex";
+
+    // Server-side membership verification
+    await verifyServerTenantMembership(userId, orgId);
+
+    // Scoped query execution
+    const data = await getTenantEvents(orgId, { severity, source, search });
+
+    return NextResponse.json({
+      success: true,
+      organisationId: orgId,
+      isLiveDatabase: data.isLiveDatabase,
+      count: data.events.length,
+      events: data.events,
+    });
+  } catch (error) {
+    if (error instanceof TenantAccessDeniedError) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "FORBIDDEN_CROSS_TENANT_ACCESS",
+          message: error.message,
+        },
+        { status: 403 }
+      );
+    }
+
+    return NextResponse.json(
+      { success: false, error: "Internal Server Error" },
+      { status: 500 }
+    );
+  }
+}
+
+/**
+ * POST /api/events
+ * External Security Telemetry Ingestion API (Stage 4)
+ * Authenticated via Write-Only Bearer Token
+ */
+export async function POST(req: NextRequest) {
+  const receivedAt = new Date();
+
+  try {
+    // 1. Enforce Payload Size Limit (Max 64 KB)
+    const contentLength = req.headers.get("content-length");
+    if (contentLength && parseInt(contentLength, 10) > MAX_PAYLOAD_BYTES) {
+      recordIngestionFailure("org_acme_corp", "413");
+      return NextResponse.json(
+        {
+          error: "PAYLOAD_TOO_LARGE",
+          message: `Payload exceeds maximum allowable size of ${MAX_PAYLOAD_BYTES} bytes (64 KB).`,
+        },
+        { status: 413 }
+      );
+    }
+
+    // 2. Authenticate Bearer Ingestion Token
+    const authHeader = req.headers.get("authorization");
+    if (!authHeader || !authHeader.startsWith("Bearer ")) {
+      recordIngestionFailure("org_acme_corp", "401");
+      return NextResponse.json(
+        {
+          error: "MISSING_BEARER_TOKEN",
+          message:
+            "Write-only Bearer token required in Authorization header (format: 'Authorization: Bearer snt_ingest_...').",
+        },
+        { status: 401 }
+      );
+    }
+
+    const bearerToken = authHeader.substring(7).trim();
+    const source = await verifyIngestionToken(bearerToken);
+
+    if (!source) {
+      recordIngestionFailure("org_acme_corp", "401");
+      return NextResponse.json(
+        {
+          error: "INVALID_INGESTION_CREDENTIAL",
+          message: "Ingestion token is invalid, expired, or revoked.",
+        },
+        { status: 401 }
+      );
+    }
+
+    // 3. Enforce Per-Source Ingestion Rate Quotas (120/min)
+    const quota = checkSourceIngestionQuota(source.id);
+    const headers = {
+      "X-RateLimit-Limit": String(quota.limit),
+      "X-RateLimit-Remaining": String(quota.remaining),
+      "X-RateLimit-Reset": String(quota.resetSeconds),
+    };
+
+    if (!quota.allowed) {
+      recordIngestionFailure(source.organisationId, "429");
+      return NextResponse.json(
+        {
+          error: "SOURCE_QUOTA_EXCEEDED",
+          message: "Event source exceeded rate limit of 120 events/minute. Retry shortly.",
+          retryAfterSeconds: quota.resetSeconds,
+        },
+        { status: 429, headers }
+      );
+    }
+
+    // 4. Parse & Validate Payload Schema
+    let rawBody;
+    try {
+      rawBody = await req.json();
+    } catch {
+      recordIngestionFailure(source.organisationId, "400");
+      return NextResponse.json(
+        { error: "INVALID_JSON", message: "Malformed JSON payload." },
+        { status: 400, headers }
+      );
+    }
+
+    const validation = validateIngestionPayload(rawBody);
+    if (!validation.isValid || !validation.data) {
+      recordIngestionFailure(source.organisationId, "400");
+      return NextResponse.json(
+        {
+          error: "SCHEMA_VALIDATION_FAILED",
+          details: validation.errors,
+        },
+        { status: 400, headers }
+      );
+    }
+
+    const validData = validation.data;
+
+    // 5. Redaction of Secrets and Sensitive Personal Data
+    const sanitizedMetadata = validData.metadata
+      ? (sanitizeMetadata(validData.metadata) as Record<string, unknown>)
+      : undefined;
+
+    // 6. Duplicate Prevention Check (Idempotency Key: sourceId + sourceEventId)
+    const idempotencyKey = `${source.id}:${validData.eventId}`;
+    const dbConnected = await isDatabaseConnected();
+
+    if (dbConnected) {
+      try {
+        const createdEvent = await prisma.securityEvent.create({
+          data: {
+            organisationId: source.organisationId, // DERIVED FROM CREDENTIAL
+            eventSourceId: source.id,             // DERIVED FROM CREDENTIAL
+            sourceEventId: validData.eventId,
+            occurredAt: validData.occurredAt,
+            receivedAt,
+            timestamp: validData.occurredAt,
+            eventType: validData.eventType,
+            account: validData.account,
+            sourceIp: validData.sourceIp,
+            severity: validData.severity,
+            action: validData.action,
+            userAgent: validData.userAgent,
+            location: validData.location,
+            metadata: sanitizedMetadata as any,
+          },
+        });
+
+        // Update source telemetry heartbeat
+        updateSourceHeartbeat(source.id, receivedAt);
+        prisma.eventSource
+          .update({
+            where: { id: source.id },
+            data: { lastHeartbeat: receivedAt },
+          })
+          .catch(() => {});
+
+        // Evaluate Brute-Force Alert Detection Engine (Stage 5)
+        let detectionResult = null;
+        if (validData.eventType === "auth.login.failed") {
+          detectionResult = await evaluateBruteForceDetection({
+            organisationId: source.organisationId,
+            eventSourceId: source.id,
+            sourceName: source.name,
+            account: validData.account,
+            sourceIp: validData.sourceIp,
+            occurredAt: validData.occurredAt,
+            eventId: createdEvent.id,
+          });
+        }
+
+        return NextResponse.json(
+          {
+            success: true,
+            status: "INGESTED",
+            eventId: createdEvent.id,
+            sourceEventId: validData.eventId,
+            eventSource: source.name,
+            organisationId: source.organisationId,
+            occurredAt: validData.occurredAt.toISOString(),
+            receivedAt: receivedAt.toISOString(),
+            detection: detectionResult
+              ? {
+                  ruleId: detectionResult.ruleId,
+                  thresholdCrossed: detectionResult.thresholdCrossed,
+                  matchedEventsCount: detectionResult.matchedEventsCount,
+                  action: detectionResult.action,
+                  alertId: detectionResult.alertId ?? null,
+                  reason: detectionResult.reason,
+                }
+              : undefined,
+          },
+          { status: 201, headers }
+        );
+      } catch (err: any) {
+        // Handle Prisma Unique Constraint Violation (P2002 on eventSourceId_sourceEventId)
+        if (err?.code === "P2002") {
+          return NextResponse.json(
+            {
+              success: true,
+              duplicate: true,
+              status: "DUPLICATE_IGNORED",
+              message: `Duplicate event detected. Event '${validData.eventId}' from source '${source.name}' was already ingested.`,
+              sourceEventId: validData.eventId,
+              receivedAt: receivedAt.toISOString(),
+            },
+            { status: 200, headers }
+          );
+        }
+        throw err;
+      }
+    }
+
+    // In-memory demo mode idempotency check
+    if (memoryIngestedEventKeys.has(idempotencyKey)) {
+      return NextResponse.json(
+        {
+          success: true,
+          duplicate: true,
+          status: "DUPLICATE_IGNORED",
+          message: `Duplicate event detected. Event '${validData.eventId}' from source '${source.name}' was already ingested (In-Memory).`,
+          sourceEventId: validData.eventId,
+          receivedAt: receivedAt.toISOString(),
+        },
+        { status: 200, headers }
+      );
+    }
+
+    memoryIngestedEventKeys.add(idempotencyKey);
+
+    // Save event into memory store
+    const memEventId = `evt_mem_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+    memoryStore.addEvent({
+      id: memEventId,
+      timestamp: validData.occurredAt.toISOString(),
+      eventType: validData.eventType as any,
+      eventSource: source.name,
+      eventSourceId: source.id,
+      sourceEventId: validData.eventId,
+      organisationId: source.organisationId,
+      account: validData.account,
+      sourceIp: validData.sourceIp,
+      severity: validData.severity,
+      action: validData.action,
+      userAgent: validData.userAgent,
+      location: validData.location,
+      metadata: sanitizedMetadata as any,
+      occurredAt: validData.occurredAt,
+      receivedAt,
+    });
+
+    // Update source telemetry heartbeat
+    updateSourceHeartbeat(source.id, receivedAt);
+
+    // Evaluate Brute-Force Alert Detection Engine in-memory (Stage 5)
+    let detectionResult = null;
+    if (validData.eventType === "auth.login.failed") {
+      detectionResult = await evaluateBruteForceDetection({
+        organisationId: source.organisationId,
+        eventSourceId: source.id,
+        sourceName: source.name,
+        account: validData.account,
+        sourceIp: validData.sourceIp,
+        occurredAt: validData.occurredAt,
+        eventId: memEventId,
+      });
+    }
+
+    return NextResponse.json(
+      {
+        success: true,
+        status: "INGESTED",
+        eventId: memEventId,
+        sourceEventId: validData.eventId,
+        eventSource: source.name,
+        organisationId: source.organisationId,
+        occurredAt: validData.occurredAt.toISOString(),
+        receivedAt: receivedAt.toISOString(),
+        note: "Ingested into Sentinel Stream",
+        detection: detectionResult
+          ? {
+              ruleId: detectionResult.ruleId,
+              thresholdCrossed: detectionResult.thresholdCrossed,
+              matchedEventsCount: detectionResult.matchedEventsCount,
+              action: detectionResult.action,
+              alertId: detectionResult.alertId ?? null,
+              reason: detectionResult.reason,
+            }
+          : undefined,
+      },
+      { status: 201, headers }
+    );
+  } catch (error) {
+    console.error("Ingestion API error:", error);
+    return NextResponse.json(
+      { error: "INTERNAL_INGESTION_ERROR", message: "Failed to process security event." },
+      { status: 500 }
+    );
+  }
+}

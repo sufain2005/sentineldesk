@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
-import { SecurityEvent, Severity } from "@/types/security";
+import { SecurityEvent } from "@/types/security";
 import { SeverityBadge } from "@/components/SeverityBadge";
 import { formatDateTime, formatRelativeTime } from "@/lib/utils";
 import { EventsTableSkeleton } from "@/components/LoadingSkeleton";
@@ -9,13 +9,10 @@ import { EmptyState } from "@/components/EmptyState";
 import { ErrorState } from "@/components/ErrorState";
 import {
   Search,
-  Filter,
   ChevronDown,
   ChevronUp,
-  ShieldAlert,
   Globe,
   Terminal,
-  RotateCcw,
   SlidersHorizontal,
 } from "lucide-react";
 
@@ -78,20 +75,20 @@ export function EventsTable({ initialEvents }: EventsTableProps) {
   return (
     <div className="space-y-4">
       {/* State Switcher & Simulation Controls for Portfolio Review */}
-      <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-lg bg-slate-900/40 border border-slate-800 text-xs">
-        <div className="flex items-center gap-2 text-slate-400">
-          <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-400" />
-          <span className="font-medium text-slate-300">Portfolio UI Preview:</span>
-          <span className="hidden sm:inline text-slate-400">Test how the UI renders different states:</span>
+      <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-lg bg-slate-100 dark:bg-slate-900/40 border border-slate-200 dark:border-slate-800 text-xs shadow-xs">
+        <div className="flex items-center gap-2 text-slate-600 dark:text-slate-400">
+          <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+          <span className="font-semibold text-slate-800 dark:text-slate-300">Portfolio UI Preview:</span>
+          <span className="hidden sm:inline text-slate-500 dark:text-slate-400">Test how the UI renders different states:</span>
         </div>
-        <div className="flex items-center gap-1.5 bg-slate-950 p-1 rounded-md border border-slate-800">
+        <div className="flex items-center gap-1.5 bg-white dark:bg-slate-950 p-1 rounded-md border border-slate-200 dark:border-slate-800 shadow-2xs">
           <button
             type="button"
             onClick={() => setSimulatedState("normal")}
             className={`px-2.5 py-1 rounded text-xs transition font-medium ${
               simulatedState === "normal"
-                ? "bg-indigo-600 text-white shadow-sm"
-                : "text-slate-400 hover:text-slate-200"
+                ? "bg-indigo-600 text-white shadow-xs"
+                : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
             }`}
           >
             Normal Data
@@ -101,8 +98,8 @@ export function EventsTable({ initialEvents }: EventsTableProps) {
             onClick={() => setSimulatedState("loading")}
             className={`px-2.5 py-1 rounded text-xs transition font-medium ${
               simulatedState === "loading"
-                ? "bg-indigo-600 text-white shadow-sm"
-                : "text-slate-400 hover:text-slate-200"
+                ? "bg-indigo-600 text-white shadow-xs"
+                : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
             }`}
           >
             Loading State
@@ -112,8 +109,8 @@ export function EventsTable({ initialEvents }: EventsTableProps) {
             onClick={() => setSimulatedState("empty")}
             className={`px-2.5 py-1 rounded text-xs transition font-medium ${
               simulatedState === "empty"
-                ? "bg-indigo-600 text-white shadow-sm"
-                : "text-slate-400 hover:text-slate-200"
+                ? "bg-indigo-600 text-white shadow-xs"
+                : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
             }`}
           >
             Empty State
@@ -123,8 +120,8 @@ export function EventsTable({ initialEvents }: EventsTableProps) {
             onClick={() => setSimulatedState("error")}
             className={`px-2.5 py-1 rounded text-xs transition font-medium ${
               simulatedState === "error"
-                ? "bg-rose-600 text-white shadow-sm"
-                : "text-slate-400 hover:text-slate-200"
+                ? "bg-rose-600 text-white shadow-xs"
+                : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
             }`}
           >
             Error State
@@ -136,7 +133,7 @@ export function EventsTable({ initialEvents }: EventsTableProps) {
       <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
         {/* Search Input */}
         <div className="sm:col-span-6 relative">
-          <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+          <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400 dark:text-slate-500">
             <Search className="w-4 h-4" />
           </div>
           <input
@@ -144,7 +141,7 @@ export function EventsTable({ initialEvents }: EventsTableProps) {
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             placeholder="Search by account, IP, event type, or source..."
-            className="w-full pl-9 pr-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-100 placeholder-slate-500 text-sm focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500 transition"
+            className="w-full pl-9 pr-3 py-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-xs transition"
           />
         </div>
 
@@ -153,7 +150,7 @@ export function EventsTable({ initialEvents }: EventsTableProps) {
           <select
             value={selectedSeverity}
             onChange={(e) => setSelectedSeverity(e.target.value)}
-            className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-200 text-sm focus:outline-none focus:ring-1 focus:ring-indigo-500 transition"
+            className="w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-xs transition"
           >
             <option value="ALL">All Severities</option>
             <option value="CRITICAL">Critical</option>
@@ -169,7 +166,7 @@ export function EventsTable({ initialEvents }: EventsTableProps) {
           <select
             value={selectedSource}
             onChange={(e) => setSelectedSource(e.target.value)}
-            className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-200 text-sm focus:outline-none focus:ring-1 focus:ring-indigo-500 transition"
+            className="w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-xs transition"
           >
             <option value="ALL">All Sources</option>
             {uniqueSources.map((source) => (
@@ -198,11 +195,11 @@ export function EventsTable({ initialEvents }: EventsTableProps) {
           onAction={handleResetFilters}
         />
       ) : (
-        <div className="rounded-xl border border-slate-800 bg-slate-900/60 overflow-hidden shadow-xl">
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 overflow-hidden shadow-sm dark:shadow-xl">
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs sm:text-sm">
               <thead>
-                <tr className="bg-slate-950/80 border-b border-slate-800 text-slate-400 font-medium">
+                <tr className="bg-slate-50 dark:bg-slate-950/80 border-b border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-400 font-medium">
                   <th scope="col" className="py-3 px-4 w-10"></th>
                   <th scope="col" className="py-3 px-4">Timestamp (UTC)</th>
                   <th scope="col" className="py-3 px-4">Event Type</th>
@@ -213,14 +210,14 @@ export function EventsTable({ initialEvents }: EventsTableProps) {
                   <th scope="col" className="py-3 px-4">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/60 font-mono text-xs">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 font-mono text-xs">
                 {filteredEvents.map((event) => {
                   const isExpanded = expandedEventId === event.id;
                   return (
                     <React.Fragment key={event.id}>
                       <tr
-                        className={`hover:bg-slate-800/40 transition-colors cursor-pointer ${
-                          isExpanded ? "bg-slate-800/30" : ""
+                        className={`hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors cursor-pointer ${
+                          isExpanded ? "bg-indigo-50/50 dark:bg-slate-800/30" : ""
                         }`}
                         onClick={() => toggleExpand(event.id)}
                       >
@@ -228,7 +225,7 @@ export function EventsTable({ initialEvents }: EventsTableProps) {
                           <button
                             type="button"
                             aria-label={isExpanded ? "Collapse event details" : "Expand event details"}
-                            className="text-slate-400 hover:text-slate-200 transition"
+                            className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition"
                           >
                             {isExpanded ? (
                               <ChevronUp className="w-4 h-4" />
@@ -238,7 +235,7 @@ export function EventsTable({ initialEvents }: EventsTableProps) {
                           </button>
                         </td>
 
-                        <td className="py-3 px-4 text-slate-300 whitespace-nowrap">
+                        <td className="py-3 px-4 text-slate-800 dark:text-slate-300 whitespace-nowrap">
                           <div>{formatDateTime(event.timestamp)}</div>
                           <span className="text-[10px] text-slate-500 font-sans">
                             {formatRelativeTime(event.timestamp)}
@@ -246,7 +243,7 @@ export function EventsTable({ initialEvents }: EventsTableProps) {
                         </td>
 
                         <td className="py-3 px-4 whitespace-nowrap font-sans">
-                          <span className="px-2 py-0.5 rounded font-mono text-xs bg-slate-800 text-indigo-300 border border-slate-700">
+                          <span className="px-2 py-0.5 rounded font-mono text-xs bg-slate-100 dark:bg-slate-800 text-indigo-700 dark:text-indigo-300 border border-slate-200 dark:border-slate-700 font-semibold">
                             {event.eventType}
                           </span>
                         </td>
@@ -255,19 +252,19 @@ export function EventsTable({ initialEvents }: EventsTableProps) {
                           <SeverityBadge severity={event.severity} />
                         </td>
 
-                        <td className="py-3 px-4 text-slate-300 whitespace-nowrap font-sans">
-                          <span className="text-xs px-2 py-0.5 rounded bg-slate-800/70 border border-slate-700/60 text-slate-300">
+                        <td className="py-3 px-4 text-slate-700 dark:text-slate-300 whitespace-nowrap font-sans">
+                          <span className="text-xs px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/60 text-slate-700 dark:text-slate-300">
                             {event.eventSource}
                           </span>
                         </td>
 
-                        <td className="py-3 px-4 text-slate-200 whitespace-nowrap">
+                        <td className="py-3 px-4 text-slate-900 dark:text-slate-200 whitespace-nowrap font-medium">
                           {event.account}
                         </td>
 
-                        <td className="py-3 px-4 text-slate-300 whitespace-nowrap">
+                        <td className="py-3 px-4 text-slate-700 dark:text-slate-300 whitespace-nowrap">
                           <div className="flex items-center gap-1.5">
-                            <Globe className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                            <Globe className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 shrink-0" />
                             <span>{event.sourceIp}</span>
                           </div>
                         </td>
@@ -276,10 +273,10 @@ export function EventsTable({ initialEvents }: EventsTableProps) {
                           <span
                             className={`inline-block px-2 py-0.5 rounded text-[11px] font-semibold tracking-wider ${
                               event.action === "BLOCKED"
-                                ? "bg-rose-500/10 text-rose-400 border border-rose-500/20"
+                                ? "bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-500/20"
                                 : event.action === "ALERTED"
-                                ? "bg-amber-500/10 text-amber-400 border border-amber-500/20"
-                                : "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20"
+                                ? "bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20"
+                                : "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20"
                             }`}
                           >
                             {event.action}
@@ -289,11 +286,11 @@ export function EventsTable({ initialEvents }: EventsTableProps) {
 
                       {/* Expanded Details Row */}
                       {isExpanded && (
-                        <tr className="bg-slate-950/70">
-                          <td colSpan={8} className="p-4 border-t border-b border-indigo-950/40">
+                        <tr className="bg-slate-50/80 dark:bg-slate-950/70">
+                          <td colSpan={8} className="p-4 border-t border-b border-indigo-100 dark:border-indigo-950/40">
                             <div className="space-y-3 font-sans">
                               <div className="flex items-center justify-between">
-                                <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-indigo-400">
+                                <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-indigo-700 dark:text-indigo-400">
                                   <Terminal className="w-4 h-4" />
                                   <span>Synthetic Raw Payload &amp; Context Details (ID: {event.id})</span>
                                 </div>
@@ -303,24 +300,24 @@ export function EventsTable({ initialEvents }: EventsTableProps) {
                               </div>
 
                               <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                                <div className="bg-slate-900/90 rounded-lg p-3 border border-slate-800">
-                                  <p className="text-slate-400 font-semibold mb-1">User Agent Header</p>
-                                  <p className="font-mono text-slate-300 break-all">
+                                <div className="bg-white dark:bg-slate-900/90 rounded-lg p-3 border border-slate-200 dark:border-slate-800 shadow-2xs">
+                                  <p className="text-slate-600 dark:text-slate-400 font-semibold mb-1">User Agent Header</p>
+                                  <p className="font-mono text-slate-800 dark:text-slate-300 break-all">
                                     {event.userAgent || "No user agent provided"}
                                   </p>
                                 </div>
 
-                                <div className="bg-slate-900/90 rounded-lg p-3 border border-slate-800">
-                                  <p className="text-slate-400 font-semibold mb-1">Geographic Origin</p>
-                                  <p className="font-mono text-slate-300">
+                                <div className="bg-white dark:bg-slate-900/90 rounded-lg p-3 border border-slate-200 dark:border-slate-800 shadow-2xs">
+                                  <p className="text-slate-600 dark:text-slate-400 font-semibold mb-1">Geographic Origin</p>
+                                  <p className="font-mono text-slate-800 dark:text-slate-300">
                                     {event.location || "Unknown Geo-IP"}
                                   </p>
                                 </div>
                               </div>
 
-                              <div className="bg-slate-900/90 rounded-lg p-3 border border-slate-800">
-                                <p className="text-slate-400 font-semibold mb-1">Event Metadata</p>
-                                <pre className="font-mono text-xs text-indigo-300 bg-slate-950 p-2.5 rounded border border-slate-800 overflow-x-auto">
+                              <div className="bg-white dark:bg-slate-900/90 rounded-lg p-3 border border-slate-200 dark:border-slate-800 shadow-2xs">
+                                <p className="text-slate-600 dark:text-slate-400 font-semibold mb-1">Event Metadata</p>
+                                <pre className="font-mono text-xs text-indigo-700 dark:text-indigo-300 bg-slate-50 dark:bg-slate-950 p-2.5 rounded border border-slate-200 dark:border-slate-800 overflow-x-auto">
                                   {JSON.stringify(event.metadata || {}, null, 2)}
                                 </pre>
                               </div>
@@ -335,13 +332,13 @@ export function EventsTable({ initialEvents }: EventsTableProps) {
             </table>
           </div>
 
-          <div className="py-3 px-4 bg-slate-950/80 border-t border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-400">
+          <div className="py-3 px-4 bg-slate-50 dark:bg-slate-950/80 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
             <span>
-              Showing <strong className="text-slate-200">{filteredEvents.length}</strong> of{" "}
-              <strong className="text-slate-200">{initialEvents.length}</strong> synthetic sample events
+              Showing <strong className="text-slate-900 dark:text-slate-200">{filteredEvents.length}</strong> of{" "}
+              <strong className="text-slate-900 dark:text-slate-200">{initialEvents.length}</strong> synthetic sample events
             </span>
             <span className="text-slate-500">
-              PostgreSQL DB query integration enabled in Stage 2
+              Live PostgreSQL & Ingestion Telemetry Stream
             </span>
           </div>
         </div>

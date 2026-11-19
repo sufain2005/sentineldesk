@@ -1,0 +1,260 @@
+import { NextRequest, NextResponse } from "next/server";
+import crypto from "crypto";
+import { checkLoginRateLimit, recordFailedLogin, resetLoginRateLimit } from "@/lib/auth/rate-limit";
+import { verifyPassword, hashPassword } from "@/lib/auth/password";
+import { createSessionToken, getSessionCookieOptions, SessionPayload } from "@/lib/auth/session";
+import { verifyCsrfProtection } from "@/lib/auth/csrf";
+import { prisma, isDatabaseConnected } from "@/lib/prisma";
+import { Role } from "@prisma/client";
+import { SignJWT } from "jose";
+
+const RAW_SECRET =
+  process.env.NEXTAUTH_SECRET ||
+  process.env.AUTH_SECRET ||
+  "sentineldesk-production-grade-hmac-sha256-signing-secret-2026";
+const SECRET_KEY = new TextEncoder().encode(RAW_SECRET);
+
+// Initial demo accounts with precomputed hashes for development / fallback
+const DEMO_ACCOUNTS = [
+  {
+    id: "usr_admin_morgan",
+    email: "morgan.admin@sentineldesk.internal",
+    name: "Morgan Vance",
+    passwordPlain: "SentinelAdmin2026!",
+    role: Role.ADMIN,
+    organisationId: "org_acme_corp",
+    organisationName: "Acme Corp (FinTech)",
+    organisationSlug: "acme-corp",
+    mfaEnabled: true,
+    mfaSecret: "JBSWY3DPEHPK3PXP",
+  },
+  {
+    id: "usr_analyst_alex",
+    email: "alex.chen@sentineldesk.internal",
+    name: "Alex Chen",
+    passwordPlain: "SentinelAnalyst2026!",
+    role: Role.ANALYST,
+    organisationId: "org_acme_corp",
+    organisationName: "Acme Corp (FinTech)",
+    organisationSlug: "acme-corp",
+    mfaEnabled: false,
+    mfaSecret: null,
+  },
+  {
+    id: "usr_analyst_taylor",
+    email: "taylor.reed@cybershield.logistics",
+    name: "Taylor Reed",
+    passwordPlain: "CyberShield2026!",
+    role: Role.ANALYST,
+    organisationId: "org_cybershield",
+    organisationName: "CyberShield Logistics",
+    organisationSlug: "cybershield",
+    mfaEnabled: false,
+    mfaSecret: null,
+  },
+];
+
+export async function POST(req: NextRequest) {
+  try {
+    // 1. CSRF Defense Check
+    const csrf = verifyCsrfProtection(req);
+    if (!csrf.valid) {
+      return NextResponse.json({ error: csrf.reason }, { status: 403 });
+    }
+
+    const body = await req.json();
+    const { email, password } = body;
+
+    if (!email || !password) {
+      return NextResponse.json(
+        { error: "Email and password are required." },
+        { status: 400 }
+      );
+    }
+
+    // 2. Check Login Rate Limiting (5 attempts / 15 mins)
+    const rateCheck = checkLoginRateLimit(email);
+    if (!rateCheck.allowed) {
+      return NextResponse.json(
+        {
+          error: "TOO_MANY_FAILED_ATTEMPTS",
+          message: `Account temporarily locked due to repeated failed logins. Please try again in ${rateCheck.retryAfterSeconds} seconds.`,
+          retryAfterSeconds: rateCheck.retryAfterSeconds,
+        },
+        { status: 429 }
+      );
+    }
+
+    const dbConnected = await isDatabaseConnected();
+
+    // 3. User Authentication Evaluation
+    if (dbConnected) {
+      const user = await prisma.user.findUnique({
+        where: { email: email.toLowerCase().trim() },
+        include: {
+          memberships: {
+            include: { organisation: true },
+          },
+        },
+      });
+
+      if (!user || !user.passwordHash) {
+        const rate = recordFailedLogin(email);
+        return NextResponse.json(
+          {
+            error: "INVALID_CREDENTIALS",
+            message: "Invalid email or password.",
+            remainingAttempts: rate.remainingAttempts,
+          },
+          { status: 401 }
+        );
+      }
+
+      const isPasswordValid = await verifyPassword(password, user.passwordHash);
+      if (!isPasswordValid) {
+        const rate = recordFailedLogin(email);
+        return NextResponse.json(
+          {
+            error: "INVALID_CREDENTIALS",
+            message: "Invalid email or password.",
+            remainingAttempts: rate.remainingAttempts,
+          },
+          { status: 401 }
+        );
+      }
+
+      resetLoginRateLimit(email);
+
+      const primaryMembership = user.memberships[0];
+      if (!primaryMembership) {
+        return NextResponse.json(
+          { error: "User is not assigned to any customer organisation." },
+          { status: 403 }
+        );
+      }
+
+      const role = primaryMembership.role;
+      const requiresMfa = user.mfaEnabled || role === Role.ADMIN;
+
+      // Handle MFA step for Administrator
+      if (requiresMfa) {
+        const tempToken = await new SignJWT({
+          userId: user.id,
+          email: user.email,
+          name: user.name,
+          organisationId: primaryMembership.organisation.id,
+          organisationName: primaryMembership.organisation.name,
+          organisationSlug: primaryMembership.organisation.slug,
+          role,
+          stage: "mfa_pending",
+        })
+          .setProtectedHeader({ alg: "HS256" })
+          .setExpirationTime("5m")
+          .sign(SECRET_KEY);
+
+        return NextResponse.json({
+          mfaRequired: true,
+          tempToken,
+          email: user.email,
+          message: "Multi-Factor Authentication (MFA) required for Administrator account.",
+        });
+      }
+
+      // Issue full session for Analyst
+      const sessionId = crypto.randomUUID();
+      const sessionPayload: SessionPayload = {
+        userId: user.id,
+        email: user.email,
+        name: user.name,
+        organisationId: primaryMembership.organisation.id,
+        organisationName: primaryMembership.organisation.name,
+        organisationSlug: primaryMembership.organisation.slug,
+        role,
+        sessionId,
+        isMfaVerified: false,
+      };
+
+      const token = await createSessionToken(sessionPayload);
+      const res = NextResponse.json({
+        success: true,
+        session: sessionPayload,
+      });
+
+      const cookieOpts = getSessionCookieOptions();
+      res.cookies.set(cookieOpts.name, token, cookieOpts);
+
+      return res;
+    }
+
+    // 4. In-Memory Demo Account Fallback
+    const demo = DEMO_ACCOUNTS.find(
+      (a) => a.email.toLowerCase() === email.toLowerCase().trim()
+    );
+
+    if (!demo || demo.passwordPlain !== password) {
+      const rate = recordFailedLogin(email);
+      return NextResponse.json(
+        {
+          error: "INVALID_CREDENTIALS",
+          message: "Invalid email or password.",
+          remainingAttempts: rate.remainingAttempts,
+        },
+        { status: 401 }
+      );
+    }
+
+    resetLoginRateLimit(email);
+
+    // If Admin, enforce MFA requirement
+    if (demo.mfaEnabled || demo.role === Role.ADMIN) {
+      const tempToken = await new SignJWT({
+        userId: demo.id,
+        email: demo.email,
+        name: demo.name,
+        organisationId: demo.organisationId,
+        organisationName: demo.organisationName,
+        organisationSlug: demo.organisationSlug,
+        role: demo.role,
+        stage: "mfa_pending",
+      })
+        .setProtectedHeader({ alg: "HS256" })
+        .setExpirationTime("5m")
+        .sign(SECRET_KEY);
+
+      return NextResponse.json({
+        mfaRequired: true,
+        tempToken,
+        email: demo.email,
+        message: "Multi-Factor Authentication (MFA) required for Administrator account.",
+      });
+    }
+
+    // Issue full session
+    const sessionId = crypto.randomUUID();
+    const sessionPayload: SessionPayload = {
+      userId: demo.id,
+      email: demo.email,
+      name: demo.name,
+      organisationId: demo.organisationId,
+      organisationName: demo.organisationName,
+      organisationSlug: demo.organisationSlug,
+      role: demo.role,
+      sessionId,
+      isMfaVerified: false,
+    };
+
+    const token = await createSessionToken(sessionPayload);
+    const res = NextResponse.json({
+      success: true,
+      session: sessionPayload,
+    });
+
+    const cookieOpts = getSessionCookieOptions();
+    res.cookies.set(cookieOpts.name, token, cookieOpts);
+
+    return res;
+  } catch (error) {
+    console.error("Login endpoint error:", error);
+    return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
+  }
+}

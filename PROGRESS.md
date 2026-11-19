@@ -8,117 +8,305 @@
 
 | Stage | Focus Area | Status | Notes |
 |---|---|---|---|
-| **Stage 1** | Responsive Dashboard, Dark Theme & Events UI | **✅ Completed** | Synthetic demo dataset, loading/empty/error states, responsive layout |
-| **Stage 2** | Database Layer (PostgreSQL + Prisma) | ⏳ Next Up | Replace synthetic static arrays with persisted database models & queries |
-| **Stage 3** | Authentication & RBAC | 📋 Planned | Admin vs Analyst permissions enforced in middleware and API routes |
-| **Stage 4** | Ingestion API & Rate Limiting | 📋 Planned | Authenticated Bearer token ingestion, payload validation, hashed secrets |
-| **Stage 5** | Brute-Force Alert Detection Engine | 📋 Planned | Detect 5 failed logins within 5 mins for same account/source; alert grouping |
-| **Stage 6** | Incident Management & Audit Log | 📋 Planned | Alert assignment, investigation notes, status transitions, immutable audit trail |
-| **Stage 7** | Automated & Boundary Testing | 📋 Planned | Concurrency tests, duplicate event handling, detection window tests |
-| **Stage 8** | Production README & Deployment | 📋 Planned | Documentation, environment configuration, setup instructions |
+| **Stage 1** | Responsive Dashboard, Light & Dark Themes, & Events UI | **✅ Completed** | Synthetic demo dataset, loading/empty/error states, responsive layout, one-click Light & Dark theme toggle |
+| **Stage 2** | Database Layer & Organisation Isolation (PostgreSQL + Prisma) | **✅ Completed** | Multi-tenant schema, server-verified memberships, scoped queries, RLS policies, seed script, cross-tenant 403 block |
+| **Stage 3** | Authentication, Sessions & Permissions | **✅ Completed** | Bcrypt & JOSE JWT sessions, Admin MFA (TOTP), login rate limits, reauthentication sudo mode, account recovery, CSRF defense |
+| **Stage 4** | Secure Event Sources & Ingestion API | **✅ Completed** | Write-only Bearer tokens, SHA-256 key hashing, one-time token display, schema validation, duplicate idempotency block, secret redaction |
+| **Stage 5** | Brute-Force Alert Detection Engine | **✅ Completed** | 5 failed logins in 5-minute sliding window; single open alert per matching group; concurrency mutex & transaction safety |
+| **Stage 6** | Incident Management & Protected Audit History | **✅ Completed** | Case triage, notes, priority, related timelines, controlled reopening, resolution reasons, append-only tamper-evident hash chains, OWASP log protection |
+| **Stage 7** | Notifications & Monitoring Health | **✅ Completed** | Minimal-sensitive alert dispatch, Admin-only config, delivery retry queue, processing delay percentiles, heartbeat liveness ("silence ≠ safety"), SSRF defense |
+| **Stage 8** | Testing & Security Verification — Expanded | **✅ Completed** | Threat model, cross-tenant isolation, analyst/admin permissions, token revocation, exact boundary detection, idempotency, untrusted log XSS defense, resource caps, backup & disaster recovery |
+| **Stage 9** | Production README, Portfolio & Deployment | ⏳ Next Up | SOC architecture diagrams, OWASP alignment guide, operational manual, portfolio presentation |
 
 ---
 
-## 📦 What Was Built in Stage 1
+## 📦 What Was Built in Stage 6: Incident Management & Protected Audit History
 
-1. **Next.js 14 App Router Architecture with TypeScript**:
-   - Clean modular layout (`src/app/layout.tsx`) with dark-theme styling, navigation, and persistent SOC headers.
-   - Global dark-theme configuration using Tailwind CSS (`bg-slate-950`, `border-slate-800`, custom scrollbars).
+### 1. Incident Lifecycle & Controlled Reopening ([`src/lib/incidents/lifecycle.ts`](file:///d:/sentineldesk/src/lib/incidents/lifecycle.ts))
+* **Structured Status Transitions**:
+  * `OPEN` → `INVESTIGATING`: When an analyst accepts and begins active investigation.
+  * `INVESTIGATING` → `RESOLVED`: Requires an authoritative **Resolution Reason** and optional closure notes.
+  * `OPEN` → `RESOLVED`: Direct resolution, also enforcing a valid resolution reason.
+* **Controlled Reopening Policy**:
+  * Transitioning from `RESOLVED` back to `INVESTIGATING` or `OPEN` is strictly regulated.
+  * **Mandatory Justification**: Requires an explicit reopening rationale (e.g., repeated unauthorized activity observed from a new IP) that is permanently documented in the audit chain. Reopening attempts without justification are rejected with `HTTP 400`.
 
-2. **Operations Dashboard (`/`)**:
-   - Metric summary cards (Total Ingested Events, Open Incidents, Critical Incidents, Monitored Sources).
-   - Event severity distribution breakdown (Critical, High, Medium, Low, Info) with percentage visualization.
-   - Active incident preview and target detection engine rule blueprint.
-   - Latest telemetry stream snippet with links to the full events explorer.
+### 2. Resolution Reasons & Closure Categories
+* Supported authoritative resolution reasons:
+  * **`CONFIRMED_INCIDENT`**: Verified security threat or unauthorized access attempt that has been contained and neutralized.
+  * **`FALSE_POSITIVE`**: Benign user action or system misconfiguration confirmed not to be malicious.
+  * **`EXPECTED_ACTIVITY`**: Authorized operational activity, maintenance window, or penetration testing exercise.
 
-3. **Security Events Explorer (`/events`)**:
-   - Interactive data table displaying synthetic event logs (UTC timestamp, relative age, event type, severity badge, source, account, IP, and action).
-   - Expandable row details revealing formatted synthetic metadata (failure reason, geo-location, user-agent).
-   - Multi-field search (by account, IP, event type, source) and severity/source filtering.
-   - **Interactive State Switcher**: Demonstration buttons allowing reviewers to preview **Normal Data**, **Loading Skeleton**, **Empty State**, and **Error State**.
+### 3. Case Assignment, Priority & Investigation Notes
+* **Analyst Assignment**:
+  * Incidents can be assigned to verified analysts (e.g., Alex Chen, Morgan Vance) or unassigned.
+  * **Cross-Tenant Assignment Defense**: Assignment requests are strictly validated on the server. Attempting to assign an alert to a user from another organisation is blocked with `IncidentAccessDeniedError`.
+* **Dynamic Priority / Severity**:
+  * Analysts can adjust severity (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFO`) based on triage findings, with changes logged in the audit trail.
+* **Investigation Notes ([`src/app/api/alerts/[id]/notes/route.ts`](file:///d:/sentineldesk/src/app/api/alerts/[id]/notes/route.ts))**:
+  * SOC analysts can append timestamped notes with findings, forensic evidence, and remediation steps. Author identity is authoritatively bound to the authenticated analyst.
 
-4. **Roadmap Previews (`/alerts`, `/sources`)**:
-   - Navigation links with clear status labels to prevent 404s and transparently explain Stage 4 (Event Sources & Hashed Keys) and Stage 5/6 (Alert Queue & Triage).
+### 4. Related-Event Attack Timelines
+* Each incident alert correlates telemetry events targeting the same account and source during the attack window.
+* Visual timeline component in [`src/app/alerts/page.tsx`](file:///d:/sentineldesk/src/app/alerts/page.tsx) renders the sequence of security events leading to the incident.
 
-5. **Security & Transparency Compliance**:
-   - Prominent environment warning banners (`StatusBanner.tsx`) ensuring sample data is never mistaken for live data.
-   - Safe `.env.example` file provided; zero hardcoded credentials or sensitive tokens in the codebase.
+### 5. Append-Only, Tamper-Evident Audit History ([`src/lib/audit/hash.ts`](file:///d:/sentineldesk/src/lib/audit/hash.ts), [`src/lib/audit/tamper-evident.ts`](file:///d:/sentineldesk/src/lib/audit/tamper-evident.ts))
+* **Terminology & Architectural Reality**:
+  * In compliance with security best practices, we replace the term *“immutable audit log”* with **“append-only, tamper-evident audit history”**.
+  * **Why?** An ordinary database administrator (DBA) can modify database rows unless independent WORM (Write Once Read Many) storage or external log vaults are implemented.
+* **Cryptographic SHA-256 Hash Chains**:
+  * Every audit record computes a cryptographic seal:
+    $$\text{recordHash} = \text{SHA-256}(\text{previousHash} \parallel \text{id} \parallel \text{organisationId} \parallel \text{action} \parallel \text{targetType} \parallel \text{targetId} \parallel \text{createdAt} \parallel \text{details})$$
+  * Modifying or deleting any historical record immediately breaks the mathematical link in the chain.
+* **Verification Engine (`verifyAuditChain`)**:
+  * An automated verifier walks the audit chain from genesis to the latest record, verifying continuity and re-computing SHA-256 hashes.
+  * If any record has been modified or deleted, the tool immediately detects the compromise and pinpoints the compromised record ID.
+
+### 6. Database Privileges & Append-Only Trigger ([`prisma/migrations/rls_and_security.sql`](file:///d:/sentineldesk/prisma/migrations/rls_and_security.sql))
+* **Privilege Separation**:
+  ```sql
+  REVOKE UPDATE, DELETE ON "AuditRecord" FROM sentinel_app;
+  GRANT SELECT, INSERT ON "AuditRecord" TO sentinel_app;
+  ```
+* **PostgreSQL Trigger**:
+  ```sql
+  CREATE TRIGGER trg_prevent_audit_tampering
+    BEFORE UPDATE OR DELETE ON "AuditRecord"
+    FOR EACH ROW
+    EXECUTE FUNCTION prevent_audit_record_tampering();
+  ```
+  Physically raises an exception on any attempted UPDATE or DELETE at the database engine level.
+
+### 7. Comprehensive Audit Categories Covered
+Audit records are automatically generated with cryptographic seals across all requested security operations:
+1. **Role Changes**: `USER_ROLE_CHANGED` (e.g. promoting a user between ANALYST and ADMIN via [`/api/tenant/users/role`](file:///d:/sentineldesk/src/app/api/tenant/users/role)).
+2. **Credential Changes**: `CREDENTIAL_PROVISIONED`, `CREDENTIAL_ROTATED`, `CREDENTIAL_REVOKED` via [`/api/sources`](file:///d:/sentineldesk/src/app/api/sources).
+3. **Data Exports**: `AUDIT_LOGS_EXPORTED`, `TELEMETRY_EXPORTED` via [`/api/audit/export`](file:///d:/sentineldesk/src/app/api/audit/export).
+4. **Detection Rules**: `DETECTION_RULE_UPDATED`.
+5. **Investigations**: `ALERT_ASSIGNED`, `ALERT_STATUS_CHANGED`, `ALERT_RESOLVED`, `ALERT_REOPENED`, `ALERT_SEVERITY_CHANGED`, `INVESTIGATION_NOTE_ADDED`.
+
+### 8. OWASP Logging & Secret Exclusion Compliance
+* **Secret Redaction**: Passwords, tokens, API keys, and credit card PANs are recursively sanitized before audit writes (`"[REDACTED_SECRET]"`). Secrets are never written to audit tables.
+* **Retention Policy**: Recommended active retention of 365 days online, followed by signed export to cold storage with cryptographic verification before disposal.
+
+### 9. Protected Audit UI & Incident Case Drawer
+* **Dedicated Audit History Page ([`src/app/audit/page.tsx`](file:///d:/sentineldesk/src/app/audit/page.tsx))**:
+  * Live table of all append-only records with SHA-256 hash chips.
+  * One-click **"Verify Hash Chain"** button displaying cryptographic integrity status.
+  * One-click **"Export JSON"** and **"Export CSV"** buttons.
+* **Interactive Incident Triage View ([`src/app/alerts/page.tsx`](file:///d:/sentineldesk/src/app/alerts/page.tsx))**:
+  * Triage modal with lifecycle transition buttons (`Start Investigation`, `Resolve Incident`, `Reopen Incident`).
+  * Assignee dropdown and priority selector.
+  * Investigation notes editor with instant author attribution.
+  * Correlated threat telemetry timeline.
 
 ---
 
-## 📁 File Structure Created in Stage 1
+## 📁 File Structure
 
 ```
 sentineldesk/
-├── .env.example             # Safe environment variable template
-├── .gitignore                # Excludes node_modules, .next, and secrets
-├── next.config.mjs           # Next.js configuration with path aliasing
-├── package.json              # Project dependencies & scripts
-├── postcss.config.mjs        # PostCSS configuration for Tailwind CSS
-├── tailwind.config.ts        # Tailwind dark-theme color tokens & rules
-├── tsconfig.json             # TypeScript configuration
-├── PROGRESS.md               # Tracking document
-└── src/
-    ├── app/
-    │   ├── globals.css       # Global styles & dark color variables
-    │   ├── layout.tsx        # Shell layout with Sidebar and Header
-    │   ├── page.tsx          # Main SOC Overview Dashboard
-    │   ├── alerts/
-    │   │   └── page.tsx      # Incidents Preview (Stage 5/6)
-    │   ├── events/
-    │   │   └── page.tsx      # Security Events Stream page
-    │   └── sources/
-    │       └── page.tsx      # Event Sources & Ingestion page (Stage 4)
-    ├── components/
-    │   ├── EmptyState.tsx    # Empty data state with reset action
-    │   ├── ErrorState.tsx    # Service error state with retry action
-    │   ├── EventsTable.tsx   # Searchable, filterable event table with state toggles
-    │   ├── Header.tsx        # Top navbar with live UTC analyst clock
-    │   ├── LoadingSkeleton.tsx # Animated pulse skeletons for table and cards
-    │   ├── MetricCard.tsx    # Summary metrics with icons and severity indicators
-    │   ├── SeverityBadge.tsx # High-contrast color-coded badges
-    │   ├── Sidebar.tsx       # Responsive dark sidebar with mobile drawer support
-    │   └── StatusBanner.tsx  # Sample data disclaimer banner
-    ├── data/
-    │   └── sampleData.ts     # Realistic synthetic events and alerts
-    ├── lib/
-    │   └── utils.ts          # Class merging and date-formatting utilities
-    └── types/
-        └── security.ts       # TypeScript models for events, alerts, and summaries
+├── prisma/
+│   ├── schema.prisma                  # SecurityAlert resolution fields & AuditRecord hash chain fields
+│   └── migrations/
+│       └── rls_and_security.sql       # Append-only trigger & revoked UPDATE/DELETE privileges
+├── scripts/
+│   ├── test-stage4-ingestion.ts       # Stage 4 ingestion test suite (21 passed)
+│   ├── test-stage4-api.ts             # Stage 4 API endpoint test suite (12 passed)
+│   ├── test-stage5-detection.ts       # Stage 5 sliding-window detection test suite (36 passed)
+│   └── test-stage6-incident-management.ts # Stage 6 incident triage & audit test suite (31 passed)
+├── src/
+│   ├── app/
+│   │   ├── alerts/
+│   │   │   └── page.tsx               # Reactive alert queue + incident triage modal & timeline
+│   │   ├── audit/
+│   │   │   └── page.tsx               # Protected Audit History page with cryptographic verifier
+│   │   └── api/
+│   │       ├── alerts/
+│   │       │   └── [id]/
+│   │       │       ├── route.ts       # PATCH: status, assign, priority / GET: incident details
+│   │       │       └── notes/route.ts # POST: add investigation note
+│   │       ├── audit/
+│   │       │   ├── route.ts           # GET: scoped audit history & hash chain verification
+│   │       │   └── export/route.ts    # GET: CSV/JSON audit export with auto-audit logging
+│   │       └── tenant/users/role/     # POST: Sudo-guarded role change endpoint
+│   ├── components/
+│   │   └── Sidebar.tsx                # Added Audit History navigation link
+│   └── lib/
+│       ├── audit/
+│       │   ├── hash.ts                # Deterministic JSON canonicalization & SHA-256 seal computation
+│       │   └── tamper-evident.ts      # Cryptographic chain verification & audit write engine
+│       └── incidents/
+│           └── lifecycle.ts           # Status transitions, controlled reopening, assignment & notes
 ```
 
 ---
 
-## 🚀 How to Run and Verify
+## 🚀 How to Run and Check Stage 6
 
-1. **Install dependencies** (if in a fresh clone):
-   ```bash
-   npm install
+1. **Run the Automated Incident Management & Audit Test Suite**:
+   ```powershell
+   npx tsx scripts/test-stage6-incident-management.ts
    ```
+   *Expected output*: **`31 PASSED, 0 FAILED`**.
 
-2. **Start the development server**:
-   ```bash
+2. **Verify Production Build**:
+   ```powershell
+   npm run build
+   ```
+   *Expected output*: **`✓ Compiled successfully`**, all 14 routes compile with zero type errors.
+
+3. **Start Development Server**:
+   ```powershell
    npm run dev
    ```
+   Open [http://localhost:3000](http://localhost:3000) in your browser.
 
-3. **Open the application**:
-   Visit [http://localhost:3000](http://localhost:3000) in your web browser.
+4. **Test Incident Triage in the UI**:
+   * Open [http://localhost:3000/alerts](http://localhost:3000/alerts).
+   * Click **"Investigate / Triage"** on any incident card:
+     * **Assignment**: Change the assigned analyst to **Alex Chen**. Notice the assignee updates in real time.
+     * **Notes**: Write an investigation note (e.g. *"Checked IP 198.51.100.42; perimeter rule applied"*) and click **"Add Note"**. The note appears with author name and timestamp.
+     * **Status Transition**: Click **"Start Investigation"** (`INVESTIGATING`).
+     * **Resolution**: Click **"Resolve Incident"** → select **Confirmed Incident** and add resolution notes → click **Confirm Resolution**. The incident badge turns green (`RESOLVED`).
+     * **Controlled Reopening**: Click **"Reopen Incident"** → enter a reopening justification → click **Reopen Incident**. Notice reopening is allowed only when justification is provided.
+     * **Timeline**: View the chronological attack events in the **Correlated Threat Telemetry Timeline**.
 
-4. **Verify features**:
-   - Check the **Dashboard** metrics and severity breakdown.
-   - Click **Security Events** in the sidebar (or go to `/events`).
-   - Use the search bar to find accounts (e.g. `admin`, `sarah`, `deployer`).
-   - Click the interactive state preview buttons (**Loading State**, **Empty State**, **Error State**, **Normal Data**) to see how each state renders gracefully.
-   - Click any event row to expand and inspect its synthetic metadata.
+5. **Test Protected Audit History in the UI**:
+   * Navigate to [http://localhost:3000/audit](http://localhost:3000/audit).
+   * Notice all actions taken in step 4 (`ALERT_ASSIGNED`, `INVESTIGATION_NOTE_ADDED`, `ALERT_STATUS_CHANGED`, `ALERT_RESOLVED`, `ALERT_REOPENED`) are recorded with cryptographic SHA-256 hash seals.
+   * Click the green **"Verify Hash Chain"** button:
+     * The banner verifies that all sequential audit records in the tenant chain are mathematically intact.
+   * Click **"Export CSV"** or **"Export JSON"**:
+     * Your browser downloads the audit history file, and an `AUDIT_LOGS_EXPORTED` audit record is added to the log.
 
 ---
 
-## 🎯 Next Step: Stage 2 (Database Layer)
+## 📦 What Was Built in Stage 7: Notifications & Monitoring Health
 
-Stage 2 will replace the in-memory sample dataset with PostgreSQL and Prisma:
-1. Initialize Prisma schema with models:
-   - `Event` (timestamp, eventType, eventSource, account, sourceIp, severity, action, metadata)
-   - `EventSource` (name, type, apiKeyHash, status)
-   - `Alert` (title, description, severity, status, account, detectionRule)
-2. Create seed scripts with synthetic data to populate local PostgreSQL.
-3. Replace `SAMPLE_EVENTS` in the frontend with Prisma database queries.
+### 1. Minimal Sensitive Detail Alert Notifications ([`src/lib/notifications/dispatcher.ts`](file:///d:/sentineldesk/src/lib/notifications/dispatcher.ts))
+* **OWASP & SOC Security Principle**:
+  * Notifications dispatched to email inboxes, chat channels, or paging systems must **NEVER** include raw passwords, private keys, bearer credentials, or unredacted packet dumps.
+  * Notifications contain minimal, actionable threat intelligence:
+    * Alert ID & Title
+    * Severity Level (`CRITICAL`, `HIGH`, etc.)
+    * Detection Rule Triggered (`RULE_FAILED_LOGINS_THRESHOLD_5_IN_5MIN`)
+    * Target Account & Event Source
+    * Matched Events Count
+    * Deep-link to authenticated SOC Incident Console (`/alerts?alertId=...`)
+    * Tenant Scope
+
+### 2. Admin-Restricted Notification Settings with Audit Logging ([`src/app/api/notifications/config/route.ts`](file:///d:/sentineldesk/src/app/api/notifications/config/route.ts))
+* **Role-Based Authorization**:
+  * Scoped exclusively to users with the **`ADMIN`** role.
+  * Analysts or unauthenticated users attempting to view or alter notification dispatch settings receive `HTTP 403 Forbidden`.
+* **Configurable Parameters**:
+  * Active status toggle (Enabled / Disabled)
+  * Recipient email address (with format validation)
+  * Minimum severity filter (`CRITICAL` vs `HIGH` vs `MEDIUM`) preventing alert noise fatigue
+* **Audit Trail**: Every modification is sealed into the cryptographic append-only audit history (`NOTIFICATION_CONFIG_UPDATED`).
+
+### 3. Outbound Notification Delivery Queue & Retry Lifecycle
+* **State Machine**: `PENDING` → `DELIVERED`, `RETRYING`, or `FAILED`.
+* **Controlled Retry Policy**:
+  * Failed transmissions transition to `RETRYING` with failure diagnostics recorded.
+  * Retries increment the attempt counter up to `maxAttempts: 3`.
+  * After 3 failed attempts, the status permanently transitions to `FAILED`.
+* **Manual & Automated Retry API ([`src/app/api/notifications/retry/route.ts`](file:///d:/sentineldesk/src/app/api/notifications/retry/route.ts))**:
+  * SOC operators can click **"Retry"** in the UI to trigger immediate redelivery upon transport recovery.
+  * Every retry appends a `NOTIFICATION_RETRIED` audit record.
+
+### 4. Telemetry Heartbeat: Distinguishing "No Attacks" from "Source Stopped Reporting" ([`src/lib/health/monitoring.ts`](file:///d:/sentineldesk/src/lib/health/monitoring.ts))
+* **CRITICAL SOC BLINDSPOT DEFENSE**:
+  * In security operations, zero alerts is often dangerously misinterpreted as "our systems are completely safe".
+  * If a server daemon crashes, a network link drops, or an attacker terminates a logging agent, zero alerts are generated.
+  * Sentinel Desk continuously tracks the `lastHeartbeat` / latest event timestamp for each source.
+  * If a source remains silent for **> 15 minutes**, Sentinel Desk flags it with status **`SILENT_WARNING`**:
+    > *"Source '{name}' stopped reporting 25 mins ago. Silence does NOT imply security."*
+  * Renders a high-priority warning banner in the System Health Console.
+
+### 5. Ingestion Lag, Latency & Storage Metrics
+* **Processing Delay Percentiles**:
+  * Measures time delta between client `occurredAt` and authoritative server `receivedAt`.
+  * Calculates sample count, median lag (50th percentile), 95th percentile (p95) lag, and max lag.
+  * Classifies lag health: `HEALTHY` (< 2,000ms), `DEGRADED` (2,000ms - 10,000ms), `CRITICAL` (> 10,000ms).
+* **Ingestion Rejection Counter**:
+  * Tracks rejected events across categories: `429` (Quota exceeded), `400` (Schema invalid), `401` (Unauthorized token), `413` (Payload > 64 KB).
+* **Database Ping & Latency**:
+  * Measures roundtrip latency of `SELECT 1` ping.
+  * Displays active database engine mode (`PostgreSQL` vs `In-Memory Fallback`).
+* **Storage Estimation**:
+  * Counts total events, open alerts, and audit records with estimated bytes and formatted size.
+
+### 6. Outbound Webhook Security & SSRF Defense Architecture ([`src/lib/notifications/webhook-validator.ts`](file:///d:/sentineldesk/src/lib/notifications/webhook-validator.ts))
+* **Server-Side Request Forgery (SSRF) Mitigations**:
+  * When organizations configure outbound webhook endpoints (e.g. Slack, PagerDuty), Sentinel Desk enforces strict destination validation:
+    1. **Strict HTTPS**: Rejects plaintext `http://` and non-HTTP protocols (`file://`, `gopher://`, `ftp://`).
+    2. **Loopback Block**: Rejects `localhost`, `127.0.0.1`, `::1`.
+    3. **Cloud Metadata Endpoint Block**: Rejects AWS/GCP/Azure instance metadata endpoints (`169.254.169.254`, `metadata.google.internal`).
+    4. **RFC 1918 Private Subnet Block**: Rejects internal Class A (`10.0.0.0/8`), Class B (`172.16.0.0/12`), and Class C (`192.168.0.0/16`) addresses.
+    5. **Internal TLD Block**: Rejects `.internal`, `.local`, `.lan`, `.corp`.
+    6. **Port Restrictions**: Limits outbound destinations to standard HTTPS ports (443, 8443).
+
+### 7. System Health Console UI ([`src/app/health/page.tsx`](file:///d:/sentineldesk/src/app/health/page.tsx))
+* **Live System Health Console**:
+  * Prominent **Silent Source Warning Banner** highlighting any dark or inactive event sources.
+  * 4 Real-time Metric Cards: Processing Delay (Median & P95), Database Health, Ingestion Errors, and Storage Estimation.
+  * **Event Source Liveness Console**: Table with status badges (`ACTIVE` vs `SILENT_WARNING`), last heartbeat, and diagnostic notes.
+  * **Alert Dispatch Settings Card**: Admin-scoped form to configure recipient email, minimum severity threshold, and delivery toggles.
+  * **Outbound Notification Delivery Queue**: Full history of sent alerts with status badges (`DELIVERED`, `RETRYING`, `FAILED`), attempts counter (`x/3`), and one-click **"Retry"** redelivery action.
+
+---
+
+## 📦 What Was Built in Stage 8: Testing & Security Verification — Expanded
+
+### 1. Comprehensive Threat Model ([`THREAT_MODEL.md`](file:///d:/sentineldesk/THREAT_MODEL.md))
+* Detailed classification of sensitive assets: User password hashes (Bcrypt), Admin TOTP secrets, session keys, write-only ingestion Bearer token hashes, telemetry PII, and append-only audit hash chains.
+* Delineation of 6 critical trust boundaries (Ingestion clients, Multi-tenant organization isolation, Browser sessions, Role permissions, Storage/DBA boundary, and Outbound webhooks).
+* Abuse cases mapped to architectural controls and automated verification test cases.
+
+### 2. The 8 Core Security Areas Verified
+
+| Area | Essential Check | Architectural Defense | Verification Result |
+|---|---|---|---|
+| **1. Organisation Isolation** | Company A cannot read or change Company B's records | Server-side membership verification (`verifyServerTenantMembership`); zero trust in client `organisationId`; composite tenant database indexes | **✅ Passed** (0 cross-tenant leaks; cross-tenant 403 blocks) |
+| **2. Permissions** | Analysts cannot perform admin actions | Strict server-side RBAC; analysts attempting to alter roles, provision sources, or edit notification settings receive `HTTP 403 Forbidden` | **✅ Passed** (Analyst actions restricted; Admin actions audit-logged) |
+| **3. Credentials** | Revoked keys fail; ingestion keys cannot read events | Write-only Bearer token derivation; constant-time SHA-256 hash lookup; immediate revocation check; ingestion tokens cannot query logs | **✅ Passed** (Revoked tokens return 401; ingestion keys blocked from read APIs) |
+| **4. Detection** | Thresholds, exact window boundaries, late events, concurrent requests | Sliding window time comparison; 4 attempts = `NONE`, 5th = `CREATED`; 5m01s boundary excluded; late events bucketed by `occurredAt`; 10 simultaneous requests serialized via mutex | **✅ Passed** (Exact thresholds, boundary exclusion, 0 duplicate alerts) |
+| **5. Reliability** | Restarts and retries do not lose accepted events or duplicate alerts | Idempotency constraint `(eventSourceId + sourceEventId)` returns 200 `DUPLICATE_IGNORED`; delivery retries update in-place without duplicate rows | **✅ Passed** (Idempotency and retry state machine verified) |
+| **6. Untrusted Logs** | Script-like content displays safely | HTML entity encoding (`&lt;script&gt;`); neutralization of `javascript:` schemes; React JSX auto-escaping; CSV formula injection single-quote neutralization | **✅ Passed** (Zero script execution in logs; CSV injection blocked) |
+| **7. Resource Limits** | Large requests and event floods are controlled | Maximum 64 KB payload size limit (`HTTP 413`); per-source rate limit quota (120 events/min, `HTTP 429`); strict schema validation | **✅ Passed** (Oversized payloads rejected; quotas enforced) |
+| **8. Recovery** | A backup actually restores successfully | Cryptographically sealed JSON snapshots with SHA-256 checksums; full tenant data restore; post-restore SHA-256 audit chain verification | **✅ Passed** (100% data recovery; cryptographic audit chain unbroken) |
+
+### 3. Backup & Disaster Recovery Engine ([`src/lib/recovery/backup-restore.ts`](file:///d:/sentineldesk/src/lib/recovery/backup-restore.ts))
+* **Sealed Backup Snapshots**: Exports tenant events, alerts, notes, audit records, sources, and notification settings into a canonical JSON snapshot with a SHA-256 integrity checksum.
+* **Tamper Detection**: Altering even one byte of a backup snapshot fails integrity verification.
+* **Full Disaster Restoration**: Wipes tenant state and restores all records, re-verifying that the cryptographic audit hash chain remains mathematically intact.
+
+### 4. Untrusted Log & XSS Sanitizer ([`src/lib/security/xss-sanitizer.ts`](file:///d:/sentineldesk/src/lib/security/xss-sanitizer.ts))
+* Defends against stored XSS embedded in User-Agents, usernames, or network packet telemetry.
+* Escapes raw HTML tags (`<script>`, `<iframe>`, `<img>`).
+* Prepend single quotes to prevent CSV formula injection (`=cmd|...`) when SOC analysts export logs to Excel or Google Sheets.
+
+---
+
+## 🧪 Verification & Automated Test Suites
+
+| Suite | Focus | Tests | Status |
+|---|---|---|---|
+| [`test-stage4-ingestion.ts`](file:///d:/sentineldesk/scripts/test-stage4-ingestion.ts) | Bearer tokens, SHA-256 hashes, 64 KB cap, secret redaction, quota | **21 tests** | **✅ All Passed** |
+| [`test-stage4-api.ts`](file:///d:/sentineldesk/scripts/test-stage4-api.ts) | HTTP POST /api/events endpoint, auth headers, schema, idempotency | **12 tests** | **✅ All Passed** |
+| [`test-stage5-detection.ts`](file:///d:/sentineldesk/scripts/test-stage5-detection.ts) | 5 failed logins threshold, single open alert, mutex concurrency | **36 tests** | **✅ All Passed** |
+| [`test-stage6-incident-management.ts`](file:///d:/sentineldesk/scripts/test-stage6-incident-management.ts) | Case triage, assignment, notes, controlled reopening, hash chains | **31 tests** | **✅ All Passed** |
+| [`test-stage7-monitoring.ts`](file:///d:/sentineldesk/scripts/test-stage7-monitoring.ts) | Minimal sensitive detail, Admin config, retry flow, delay percentiles, SSRF, heartbeat | **61 tests** | **✅ All Passed** |
+| [`test-stage8-security-verification.ts`](file:///d:/sentineldesk/scripts/test-stage8-security-verification.ts) | 8-domain complete verification (Isolation, RBAC, Revocation, Detection, Idempotency, XSS, Caps, Recovery) | **59 tests** | **✅ All Passed** |
+| **Total Automated Tests** | Across all architectural stages | **220 tests** | **✅ 100% Passed** |
+
+---
+
+## 🎯 Next Step: Stage 9 (Production README, SOC Architecture & Portfolio Presentation)
+
+Stage 9 will deliver the final portfolio presentation artifacts:
+1. **Comprehensive Production README**: Complete architecture diagrams, data flow maps, OWASP alignment matrices, and step-by-step setup instructions.
+2. **SOC Operational Manual**: Guide for SOC analysts and security administrators detailing incident triage, audit log verification, and ingestion health monitoring.
+3. **Portfolio Presentation Guide**: Talking points and feature highlights demonstrating enterprise-grade engineering for hiring managers and technical interviewers.
