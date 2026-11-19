@@ -75,8 +75,12 @@ export default function AlertsPage() {
 
   // Resolution Modal State
   const [resolveModalOpen, setResolveModalOpen] = useState(false);
+  const [resolvingAlert, setResolvingAlert] = useState<SecurityAlert | null>(null);
   const [resolutionReason, setResolutionReason] = useState<ResolutionReason>("CONFIRMED_INCIDENT");
   const [resolutionNotes, setResolutionNotes] = useState("");
+  const [isResolving, setIsResolving] = useState(false);
+  const [resolutionError, setResolutionError] = useState<string | null>(null);
+  const [actionSuccessToast, setActionSuccessToast] = useState<string | null>(null);
 
   // Reopen Modal State
   const [reopenModalOpen, setReopenModalOpen] = useState(false);
@@ -138,15 +142,30 @@ export default function AlertsPage() {
     }
   };
 
+  const openResolveModal = (alert: SecurityAlert) => {
+    setResolvingAlert(alert);
+    setResolutionReason("CONFIRMED_INCIDENT");
+    setResolutionNotes("");
+    setResolutionError(null);
+    setResolveModalOpen(true);
+  };
+
   // Status transition handler
   const handleTransitionStatus = async (
     newStatus: AlertStatus,
     extra?: { resolutionReason?: ResolutionReason; resolutionNotes?: string; reopenReason?: string }
   ) => {
-    if (!triageAlert) return;
+    const targetAlert = resolvingAlert || triageAlert || (alerts.length > 0 ? alerts[0] : null);
+    if (!targetAlert) {
+      setResolveModalOpen(false);
+      return;
+    }
+
+    setIsResolving(true);
+    setResolutionError(null);
 
     try {
-      const res = await fetch(`/api/alerts/${triageAlert.id}`, {
+      const res = await fetch(`/api/alerts/${targetAlert.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -159,20 +178,36 @@ export default function AlertsPage() {
         }),
       });
 
+      const data = await res.json();
+
       if (!res.ok) {
-        const errJson = await res.json();
-        throw new Error(errJson.message || "Status transition failed");
+        throw new Error(data.message || data.error || "Status transition failed");
       }
 
-      const data = await res.json();
-      setTriageAlert(data.alert);
+      setTriageAlert(null); // Close investigation modal so user sees updated list
+      setResolvingAlert(null);
       setResolveModalOpen(false);
       setReopenModalOpen(false);
       setResolutionNotes("");
       setReopenReason("");
+
+      // Switch filter to ALL so the resolved alert remains visible
+      if (statusFilter !== "ALL" && newStatus === "RESOLVED") {
+        setStatusFilter("ALL");
+      }
+
+      setActionSuccessToast(
+        newStatus === "RESOLVED"
+          ? `✓ Case ${targetAlert.id} marked as RESOLVED (${extra?.resolutionReason || "Confirmed"}). Documented in protected audit history.`
+          : `✓ Case ${targetAlert.id} status updated to ${newStatus}.`
+      );
+      setTimeout(() => setActionSuccessToast(null), 5000);
+
       await fetchAlerts();
     } catch (err: any) {
-      alert(`Error updating incident: ${err.message}`);
+      setResolutionError(err.message || "Failed to update incident.");
+    } finally {
+      setIsResolving(false);
     }
   };
 
@@ -305,6 +340,23 @@ export default function AlertsPage() {
   return (
     <div className="space-y-6">
       <StatusBanner statusText="Incident Management & Protected Audit History Active" />
+
+      {/* Real-time Incident Action Notification */}
+      {actionSuccessToast && (
+        <div className="p-3.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold flex items-center justify-between shadow-lg transition-all">
+          <div className="flex items-center gap-2.5">
+            <CheckCircle2 className="w-4 h-4 text-emerald-200 shrink-0" />
+            <span>{actionSuccessToast}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActionSuccessToast(null)}
+            className="text-emerald-200 hover:text-white font-bold ml-2 cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-200 dark:border-slate-800/80">
@@ -539,6 +591,15 @@ export default function AlertsPage() {
                       <UserCheck className="w-3 h-3" />
                       <span>Investigate / Triage</span>
                     </button>
+                    {alert.status !== "RESOLVED" && (
+                      <button
+                        onClick={() => openResolveModal(alert)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 font-sans font-semibold transition cursor-pointer"
+                      >
+                        <CheckCircle2 className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                        <span>Resolve</span>
+                      </button>
+                    )}
                     <button
                       onClick={() => toggleExpand(alert.id)}
                       className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition cursor-pointer"
@@ -675,7 +736,7 @@ export default function AlertsPage() {
 
                   {triageAlert.status !== "RESOLVED" && (
                     <button
-                      onClick={() => setResolveModalOpen(true)}
+                      onClick={() => openResolveModal(triageAlert)}
                       className="w-full py-1.5 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs transition cursor-pointer"
                     >
                       Resolve Incident
@@ -786,13 +847,34 @@ export default function AlertsPage() {
       {resolveModalOpen && (
         <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
           <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl p-6 space-y-4">
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-              <span>Resolve Incident Case</span>
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+                <span>Resolve Incident Case</span>
+              </div>
+              {(resolvingAlert || triageAlert) && (
+                <span className="font-mono text-xs px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                  {(resolvingAlert || triageAlert)?.id}
+                </span>
+              )}
             </h3>
-            <p className="text-xs text-slate-600 dark:text-slate-400">
+
+            {(resolvingAlert || triageAlert) && (
+              <p className="text-xs font-medium text-slate-700 dark:text-slate-300 truncate">
+                Case: {(resolvingAlert || triageAlert)?.title}
+              </p>
+            )}
+
+            <p className="text-xs text-slate-500 dark:text-slate-400">
               Select an authoritative resolution reason and record closure notes. This action is permanently documented in the protected audit history.
             </p>
+
+            {resolutionError && (
+              <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 text-rose-800 dark:text-rose-300 text-xs flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                <p>{resolutionError}</p>
+              </div>
+            )}
 
             <div>
               <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">
@@ -824,21 +906,29 @@ export default function AlertsPage() {
 
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
               <button
-                onClick={() => setResolveModalOpen(false)}
-                className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-400 cursor-pointer"
+                type="button"
+                disabled={isResolving}
+                onClick={() => {
+                  setResolveModalOpen(false);
+                  setResolutionError(null);
+                }}
+                className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-400 cursor-pointer disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
+                type="button"
+                disabled={isResolving}
                 onClick={() =>
                   handleTransitionStatus("RESOLVED", {
                     resolutionReason,
                     resolutionNotes: resolutionNotes.trim() || undefined,
                   })
                 }
-                className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs cursor-pointer disabled:opacity-50"
               >
-                Confirm Resolution
+                {isResolving && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                <span>{isResolving ? "Resolving Case..." : "Confirm Resolution"}</span>
               </button>
             </div>
           </div>
@@ -872,21 +962,25 @@ export default function AlertsPage() {
 
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
               <button
+                type="button"
+                disabled={isResolving}
                 onClick={() => setReopenModalOpen(false)}
-                className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-400 cursor-pointer"
+                className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-400 cursor-pointer disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
-                disabled={reopenReason.trim().length < 5}
+                type="button"
+                disabled={reopenReason.trim().length < 5 || isResolving}
                 onClick={() =>
                   handleTransitionStatus("INVESTIGATING", {
                     reopenReason: reopenReason.trim(),
                   })
                 }
-                className="px-4 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shadow-xs disabled:opacity-50 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shadow-xs disabled:opacity-50 cursor-pointer"
               >
-                Reopen Incident
+                {isResolving && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                <span>{isResolving ? "Reopening..." : "Reopen Incident"}</span>
               </button>
             </div>
           </div>

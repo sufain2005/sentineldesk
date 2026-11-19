@@ -71,9 +71,33 @@ export async function GET(req: NextRequest) {
     }
 
     // Cryptographic Tamper-Evident Verification
+    // Always verify the full uninterrupted chain of the organization, regardless of table filters
     let verification = null;
     if (shouldVerify) {
-      verification = verifyAuditChain(records);
+      let chainToVerify: AuditRecord[] = [];
+      if (dbConnected) {
+        const allDbRows = await prisma.auditRecord.findMany({
+          where: { organisationId: orgId },
+          orderBy: { createdAt: "asc" },
+          take: 500,
+        });
+        chainToVerify = allDbRows.map((r) => ({
+          id: r.id,
+          organisationId: r.organisationId,
+          userId: r.userId,
+          action: r.action as AuditAction,
+          targetType: r.targetType as AuditRecord["targetType"],
+          targetId: r.targetId,
+          details: (r.details as Record<string, unknown>) || undefined,
+          ipAddress: r.ipAddress,
+          createdAt: r.createdAt.toISOString(),
+          previousHash: r.previousHash,
+          recordHash: r.recordHash,
+        }));
+      } else {
+        chainToVerify = memoryStore.getAuditRecords(orgId);
+      }
+      verification = verifyAuditChain(chainToVerify);
     }
 
     return NextResponse.json({

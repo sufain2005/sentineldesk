@@ -93,12 +93,46 @@ export async function verifyServerTenantMembership(
     }
     return {
       userId: "usr_admin_morgan",
-      userEmail: "morgan.vance@sentineldesk.internal",
+      userEmail: "morgan.admin@sentineldesk.internal",
       userName: "Morgan Vance",
       organisationId: "org_acme_corp",
       organisationName: "Acme Corp (FinTech)",
       organisationSlug: "acme-corp",
       role: "ADMIN",
+    };
+  }
+
+  if (userId === "usr_analyst_taylor") {
+    if (requestedOrgId !== "org_cybershield") {
+      throw new TenantAccessDeniedError(
+        `Cross-Tenant Access Denied: Analyst 'Taylor Reed' is not an authorized member of '${requestedOrgId}'.`
+      );
+    }
+    return {
+      userId: "usr_analyst_taylor",
+      userEmail: "taylor.reed@cybershield.logistics",
+      userName: "Taylor Reed",
+      organisationId: "org_cybershield",
+      organisationName: "CyberShield Logistics",
+      organisationSlug: "cybershield",
+      role: "ANALYST",
+    };
+  }
+
+  if (userId === "usr_analyst_alex" || !userId) {
+    if (requestedOrgId !== "org_acme_corp") {
+      throw new TenantAccessDeniedError(
+        `Cross-Tenant Security Block: User 'Alex Chen' belongs to 'Acme Corp (FinTech)' and is FORBIDDEN from accessing '${requestedOrgId}'. Access blocked at the server boundary.`
+      );
+    }
+    return {
+      userId: "usr_analyst_alex",
+      userEmail: "alex.chen@sentineldesk.internal",
+      userName: "Alex Chen",
+      organisationId: "org_acme_corp",
+      organisationName: "Acme Corp (FinTech)",
+      organisationSlug: "acme-corp",
+      role: "ANALYST",
     };
   }
 
