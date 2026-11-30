@@ -7,12 +7,7 @@ export const SESSION_COOKIE_NAME = "sentinel_session";
 export const SESSION_MAX_AGE_SECONDS = 60 * 60 * 2; // 2 hours
 export const SUDO_MAX_AGE_SECONDS = 60 * 5; // 5 minutes for sensitive action reauthentication
 
-const RAW_SECRET =
-  process.env.NEXTAUTH_SECRET ||
-  process.env.AUTH_SECRET ||
-  "sentineldesk-production-grade-hmac-sha256-signing-secret-2026";
-
-const SECRET_KEY = new TextEncoder().encode(RAW_SECRET);
+import { signingKey } from "@/lib/auth/secret";
 
 export interface SessionPayload {
   userId: string;
@@ -38,7 +33,7 @@ export async function createSessionToken(payload: SessionPayload): Promise<strin
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
     .setExpirationTime(`${SESSION_MAX_AGE_SECONDS}s`)
-    .sign(SECRET_KEY);
+    .sign(signingKey());
 }
 
 /**
@@ -46,10 +41,16 @@ export async function createSessionToken(payload: SessionPayload): Promise<strin
  */
 export async function verifySessionToken(token: string): Promise<SessionPayload | null> {
   try {
-    const { payload } = await jwtVerify(token, SECRET_KEY, {
+    const { payload } = await jwtVerify(token, signingKey(), {
       algorithms: ["HS256"],
     });
 
+    const raw = payload as Record<string, unknown>;
+    if (raw.stage === "mfa_pending" || typeof raw.sessionId !== "string" || !raw.sessionId) {
+      return null;
+    }
+
+    if (typeof raw.userId !== "string" || typeof raw.organisationId !== "string" || !["ADMIN", "ANALYST"].includes(String(raw.role)) || typeof raw.exp !== "number") return null;
     const session = payload as unknown as SessionPayload;
 
     // Check if session ID has been revoked

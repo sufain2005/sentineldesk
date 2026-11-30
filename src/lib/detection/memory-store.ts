@@ -153,7 +153,7 @@ class MemoryStore {
       createdAt: seedTime1,
       details: { seedVersion: "stage_2" },
     };
-    const hash1 = computeAuditRecordHash(record1, "GENESIS");
+    const hash1 = computeAuditRecordHash({ ...record1, userId: "usr_admin_morgan", ipAddress: "127.0.0.1" }, "GENESIS");
 
     this.auditRecords.push({
       ...record1,
@@ -176,7 +176,7 @@ class MemoryStore {
       createdAt: seedTime2,
       details: { sourceName: "auth-service" },
     };
-    const hash2 = computeAuditRecordHash(record2, hash1);
+    const hash2 = computeAuditRecordHash({ ...record2, userId: "usr_admin_morgan", ipAddress: "127.0.0.1" }, hash1);
 
     this.auditRecords.push({
       ...record2,

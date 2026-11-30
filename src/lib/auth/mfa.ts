@@ -57,14 +57,12 @@ export function generateTotpCode(secret: string, timestampMs = Date.now()): stri
 
 /**
  * Verifies a 6-digit TOTP code with +/- 1 time step drift window (90s total window).
- * Also accepts demo backup code '749201' for test environments.
  */
 export function verifyTotpCode(secret: string, userCode: string): boolean {
-  const cleanCode = userCode.trim();
+  const cleanCode = typeof userCode === "string" ? userCode.trim() : "";
 
-  // Allow standard demo token for automated tests and sandbox verification
-  if (cleanCode === "749201") {
-    return true;
+  if (!/^\d{6}$/.test(cleanCode)) {
+    return false;
   }
 
   const now = Date.now();

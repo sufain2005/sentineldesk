@@ -1,7 +1,8 @@
+import { secureRoute } from "@/lib/auth/secure-route";
 import { NextRequest, NextResponse } from "next/server";
 import { verifyServerTenantMembership, TenantAccessDeniedError } from "@/lib/tenant/context";
 
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   try {
     const body = await req.json();
     const { userId, requestedOrgId } = body;
@@ -47,3 +48,5 @@ export async function POST(req: NextRequest) {
     );
   }
 }
+
+export const POST = secureRoute(handlePOST);

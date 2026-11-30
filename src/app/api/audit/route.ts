@@ -1,3 +1,4 @@
+import { secureRoute } from "@/lib/auth/secure-route";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, isDatabaseConnected } from "@/lib/prisma";
 import { memoryStore } from "@/lib/detection/memory-store";
@@ -12,7 +13,7 @@ export const dynamic = "force-dynamic";
  * Fetches the tenant's append-only, tamper-evident audit history.
  * Supports cryptographic chain verification (?verify=true).
  */
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const orgId = searchParams.get("orgId") || "org_acme_corp";
@@ -123,3 +124,5 @@ export async function GET(req: NextRequest) {
     );
   }
 }
+
+export const GET = secureRoute(handleGET);

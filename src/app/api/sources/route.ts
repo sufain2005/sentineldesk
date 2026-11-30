@@ -1,3 +1,4 @@
+import { secureRoute } from "@/lib/auth/secure-route";
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/auth/permissions";
 import { prisma, isDatabaseConnected } from "@/lib/prisma";
@@ -55,7 +56,7 @@ const DEMO_SOURCES_CYBERSHIELD = [
   },
 ];
 
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const orgId = searchParams.get("orgId") || "org_acme_corp";
@@ -93,3 +94,5 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Failed to list sources." }, { status: 500 });
   }
 }
+
+export const GET = secureRoute(handleGET);

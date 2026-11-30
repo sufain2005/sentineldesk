@@ -187,7 +187,7 @@ export async function revokeIngestionToken(
 
   if (dbConnected) {
     await prisma.eventSource.update({
-      where: { id: sourceId },
+      where: { id: sourceId, organisationId },
       data: { status: "REVOKED", revokedAt: new Date() },
     });
   }
@@ -200,5 +200,14 @@ export async function revokeIngestionToken(
     }
   }
 
+  return true;
+}
+
+export function rotateMemorySource(sourceId: string, organisationId: string, key: GeneratedKeyResult): boolean {
+  const entries = Array.from(memorySources.entries());
+  const found = entries.find(([, value]) => value.id === sourceId && value.organisationId === organisationId);
+  if (!found) return false;
+  for (const [hash, value] of entries) if (value.id === sourceId && value.organisationId === organisationId) memorySources.delete(hash);
+  memorySources.set(key.apiKeyHash, { ...found[1], keyPrefix: key.keyPrefix, status: "ACTIVE" });
   return true;
 }

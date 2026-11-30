@@ -1,5 +1,6 @@
 import { PrismaClient, Severity, AlertStatus, EventAction, Role } from "@prisma/client";
-import { createHash } from "crypto";
+import { createHash, randomUUID } from "crypto";
+import { computeAuditRecordHash } from "../src/lib/audit/hash";
 
 const prisma = new PrismaClient();
 
@@ -229,20 +230,15 @@ async function main() {
   });
 
   // 9. Immutable Audit Records
-  await prisma.auditRecord.create({
-    data: {
-      organisationId: acmeOrg.id,
-      userId: morganAdmin.id,
-      action: "ORGANISATION_INITIALIZED",
-      targetType: "ORGANISATION",
-      targetId: acmeOrg.id,
-      details: {
-        initialSourcesCount: 2,
-        seedVersion: "stage_2",
-      },
-      ipAddress: "127.0.0.1",
-    },
-  });
+  const latestAudit = await prisma.auditRecord.findFirst({where:{organisationId:acmeOrg.id}, orderBy:{createdAt:"desc"}});
+  const previousHash = latestAudit?.recordHash || "GENESIS";
+  const auditData = {
+    id: randomUUID(), organisationId:acmeOrg.id, userId:morganAdmin.id,
+    action:"ORGANISATION_INITIALIZED", targetType:"ORGANISATION", targetId:acmeOrg.id,
+    details:{initialSourcesCount:2, seedVersion:"security_fixes"}, ipAddress:"127.0.0.1",
+    createdAt:new Date(Math.max(Date.now(), (latestAudit?.createdAt.getTime() || 0) + 1)),
+  };
+  await prisma.auditRecord.create({data:{...auditData, previousHash, recordHash:computeAuditRecordHash({...auditData, createdAt:auditData.createdAt.toISOString()}, previousHash)}});
 
   console.log("🎉 Database seed finished successfully with full tenant isolation!");
 }

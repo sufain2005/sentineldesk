@@ -75,20 +75,11 @@ export async function completePasswordReset(
 
     const newHash = await hashPassword(newPasswordPlain);
 
-    await prisma.$transaction([
-      prisma.user.update({
-        where: { id: record.userId },
-        data: {
-          passwordHash: newHash,
-          failedLoginAttempts: 0,
-          lockedUntil: null,
-        },
-      }),
-      prisma.passwordResetToken.update({
-        where: { id: record.id },
-        data: { usedAt: now },
-      }),
-    ]);
+    await prisma.$transaction(async tx => {
+      const consumed = await tx.passwordResetToken.updateMany({where:{id:record.id, usedAt:null, expiresAt:{gt:new Date()}}, data:{usedAt:new Date()}});
+      if (consumed.count !== 1) throw new Error("Reset token already used");
+      await tx.user.update({where:{id:record.userId}, data:{passwordHash:newHash, failedLoginAttempts:0, lockedUntil:null}});
+    });
 
     return {
       success: true,
@@ -96,20 +87,5 @@ export async function completePasswordReset(
     };
   }
 
-  // Offline / in-memory validation
-  const record = memoryTokens.get(tokenHash);
-  if (!record || record.used || record.expiresAt < Date.now()) {
-    return {
-      success: false,
-      message: "Invalid, expired, or already-used password reset token.",
-    };
-  }
-
-  record.used = true;
-  memoryTokens.set(tokenHash, record);
-
-  return {
-    success: true,
-    message: "Password successfully updated (In-Memory Demo). You may now log in.",
-  };
+  return {success:false, message:"Password reset requires a database."};
 }

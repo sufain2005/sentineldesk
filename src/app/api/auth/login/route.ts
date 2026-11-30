@@ -8,11 +8,7 @@ import { prisma, isDatabaseConnected } from "@/lib/prisma";
 import { Role } from "@prisma/client";
 import { SignJWT } from "jose";
 
-const RAW_SECRET =
-  process.env.NEXTAUTH_SECRET ||
-  process.env.AUTH_SECRET ||
-  "sentineldesk-production-grade-hmac-sha256-signing-secret-2026";
-const SECRET_KEY = new TextEncoder().encode(RAW_SECRET);
+import { signingKey } from "@/lib/auth/secret";
 
 // Initial demo accounts with precomputed hashes for development / fallback
 const DEMO_ACCOUNTS = [
@@ -149,8 +145,9 @@ export async function POST(req: NextRequest) {
           stage: "mfa_pending",
         })
           .setProtectedHeader({ alg: "HS256" })
+          .setJti(crypto.randomUUID())
           .setExpirationTime("5m")
-          .sign(SECRET_KEY);
+          .sign(signingKey());
 
         return NextResponse.json({
           mfaRequired: true,
@@ -218,8 +215,9 @@ export async function POST(req: NextRequest) {
         stage: "mfa_pending",
       })
         .setProtectedHeader({ alg: "HS256" })
-        .setExpirationTime("5m")
-        .sign(SECRET_KEY);
+        .setJti(crypto.randomUUID())
+          .setExpirationTime("5m")
+        .sign(signingKey());
 
       return NextResponse.json({
         mfaRequired: true,

@@ -1,3 +1,4 @@
+import { sendEmail } from "./email";
 import { prisma, isDatabaseConnected } from "@/lib/prisma";
 import { memoryStore } from "@/lib/detection/memory-store";
 import { appendAuditRecord } from "@/lib/audit/tamper-evident";
@@ -115,6 +116,7 @@ export async function updateTenantNotificationConfig(
   actorUserId: string,
   ipAddress?: string
 ): Promise<NotificationConfig> {
+  if (updates.channel && updates.channel !== "EMAIL") throw new Error("Only EMAIL transport is supported");
   // Validate recipient email if provided
   if (updates.recipient !== undefined) {
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -213,10 +215,16 @@ export async function dispatchAlertNotification(
   const now = new Date();
 
   // 4. Simulate delivery execution (mock transport / SMTP relay)
-  const isFailed = mockTransportFailure;
+  let isFailed = mockTransportFailure;
+  if (!isFailed) {
+    try {
+      if (config.channel !== "EMAIL") throw new Error("Unsupported transport");
+      await sendEmail(config.recipient, subject, snippet);
+    } catch { isFailed = true; }
+  }
   const initialStatus: DeliveryStatus = isFailed ? "RETRYING" : "DELIVERED";
   const deliveredAt = isFailed ? null : now.toISOString();
-  const errorReason = isFailed ? mockTransportErrorReason : null;
+  const errorReason = isFailed ? "Transport failed or is not configured" : null;
 
   const dbConnected = await isDatabaseConnected();
 
@@ -358,14 +366,20 @@ export async function retryNotificationDelivery(
   }
 
   // Attempt delivery
-  const isFailed = mockTransportFailure;
+  let isFailed = mockTransportFailure;
+  if (!isFailed) {
+    try {
+      if (delivery.channel !== "EMAIL") throw new Error("Unsupported transport");
+      await sendEmail(delivery.recipient, delivery.subject, delivery.payloadSnippet);
+    } catch { isFailed = true; }
+  }
   const newStatus: DeliveryStatus = isFailed
     ? nextAttempt >= delivery.maxAttempts
       ? "FAILED"
       : "RETRYING"
     : "DELIVERED";
   const deliveredAt = isFailed ? null : now.toISOString();
-  const errorReason = isFailed ? mockTransportErrorReason : null;
+  const errorReason = isFailed ? "Transport failed or is not configured" : null;
 
   const updates = {
     status: newStatus,

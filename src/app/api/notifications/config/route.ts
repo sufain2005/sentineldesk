@@ -1,3 +1,4 @@
+import { secureRoute } from "@/lib/auth/secure-route";
 import { NextRequest, NextResponse } from "next/server";
 import { verifyServerTenantMembership, TenantAccessDeniedError } from "@/lib/tenant/context";
 import {
@@ -12,7 +13,7 @@ export const dynamic = "force-dynamic";
  * Retrieves tenant notification configuration.
  * RESTRICTED: Authorised ADMIN role only.
  */
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const orgId = searchParams.get("orgId") || "org_acme_corp";
@@ -61,7 +62,7 @@ export async function GET(req: NextRequest) {
  * RESTRICTED: Authorised ADMIN role only.
  * Logs append-only tamper-evident audit record.
  */
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   try {
     const body = await req.json();
     const {
@@ -119,3 +120,7 @@ export async function POST(req: NextRequest) {
     );
   }
 }
+
+export const GET = secureRoute(handleGET);
+
+export const POST = secureRoute(handlePOST);

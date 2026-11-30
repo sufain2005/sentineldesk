@@ -24,12 +24,14 @@ if (process.env.NODE_ENV !== "production") {
  */
 export async function isDatabaseConnected(): Promise<boolean> {
   if (!process.env.DATABASE_URL) {
+    if (process.env.NODE_ENV === "production") throw new Error("Database unavailable; production fallback is disabled");
     return false;
   }
   try {
     await prisma.$queryRaw`SELECT 1`;
     return true;
   } catch {
+    if (process.env.NODE_ENV === "production") throw new Error("Database unavailable; production fallback is disabled");
     return false;
   }
 }

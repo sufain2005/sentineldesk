@@ -1,3 +1,5 @@
+import { sendEmail } from "@/lib/notifications/email";
+import { checkLoginRateLimit, recordFailedLogin } from "@/lib/auth/rate-limit";
 import { NextRequest, NextResponse } from "next/server";
 import { createPasswordResetToken } from "@/lib/auth/recovery";
 import { prisma, isDatabaseConnected } from "@/lib/prisma";
@@ -17,26 +19,23 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Email is required." }, { status: 400 });
     }
 
+    if (typeof email !== "string") return NextResponse.json({error:"Invalid email"}, {status:400});
     const cleanEmail = email.toLowerCase().trim();
-    let userId = "usr_analyst_alex";
-
+    if (!process.env.EMAIL_GATEWAY_URL || !process.env.EMAIL_GATEWAY_TOKEN) return NextResponse.json({error:"Recovery email is unavailable"}, {status:503});
+    if (!checkLoginRateLimit("recover:" + cleanEmail).allowed) return NextResponse.json({error:"Too many requests"}, {status:429});
+    recordFailedLogin("recover:" + cleanEmail);
     const dbConnected = await isDatabaseConnected();
-    if (dbConnected) {
-      const user = await prisma.user.findUnique({
-        where: { email: cleanEmail },
-      });
-      if (user) {
-        userId = user.id;
-      }
+    if (!dbConnected) return NextResponse.json({error:"Recovery requires a database"}, {status:503});
+    const user = await prisma.user.findUnique({where:{email:cleanEmail}});
+    if (user) {
+      const token = await createPasswordResetToken(user.id);
+      await sendEmail(user.email, "Sentinel Desk password recovery", `Your single-use recovery token (expires in 15 minutes): ${token}`);
     }
 
-    const resetToken = await createPasswordResetToken(userId);
-
-    // In production, token is emailed via SMTP. For portfolio review, we surface it safely.
+    // Never return raw reset tokens in the HTTP response; deliver out-of-band (SMTP/email).
     return NextResponse.json({
       success: true,
       message: "If the email is registered, a single-use password recovery token has been issued (15-minute expiry).",
-      recoveryTokenPreview: resetToken,
     });
   } catch (error) {
     console.error("Account recovery error:", error);

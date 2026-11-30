@@ -34,7 +34,10 @@ export async function requireSession(req: NextRequest): Promise<SessionPayload> 
   if (!session) {
     throw new UnauthorizedError("Authentication required to access this endpoint.");
   }
-  return session;
+  const { verifyServerTenantMembership } = await import("@/lib/tenant/context");
+  const membership = await verifyServerTenantMembership(session.userId, session.organisationId);
+  if (membership.role === "ADMIN" && !session.isMfaVerified) throw new ForbiddenError("MFA required");
+  return { ...session, role: membership.role };
 }
 
 /**

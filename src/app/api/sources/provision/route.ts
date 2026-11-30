@@ -1,13 +1,19 @@
+import { secureRoute } from "@/lib/auth/secure-route";
 import { NextRequest, NextResponse } from "next/server";
-import { requireSession, requireAdminSudo } from "@/lib/auth/permissions";
-import { generateIngestionKey } from "@/lib/ingestion/credentials";
+import {
+  requireSession,
+  requireAdminSudo,
+  UnauthorizedError,
+  ForbiddenError,
+} from "@/lib/auth/permissions";
+import { generateIngestionKey, registerMemorySource } from "@/lib/ingestion/credentials";
 import { prisma, isDatabaseConnected } from "@/lib/prisma";
 import { verifyCsrfProtection } from "@/lib/auth/csrf";
 import { recordAuditEvent } from "@/lib/audit/tamper-evident";
 
 export const dynamic = "force-dynamic";
 
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   try {
     const csrf = verifyCsrfProtection(req);
     if (!csrf.valid) {
@@ -73,8 +79,18 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // In-memory demo fallback
+    // In-memory demo fallback: register key hash so POST /api/events immediately accepts it
     const memSourceId = `src_gen_${Date.now()}`;
+    registerMemorySource({
+      id: memSourceId,
+      organisationId: session.organisationId,
+      name: name.trim(),
+      type: type.trim().toUpperCase(),
+      apiKeyHash: keyData.apiKeyHash,
+      keyPrefix: keyData.keyPrefix,
+      status: "ACTIVE",
+    });
+
     await recordAuditEvent({
       organisationId: session.organisationId,
       userId: session.userId,
@@ -101,8 +117,11 @@ export async function POST(req: NextRequest) {
       warning:
         "Save this ingestion token now. It will NEVER be displayed again. Only its cryptographic hash is stored in the database.",
     });
-  } catch (error: any) {
-    if (error?.name === "ForbiddenError") {
+  } catch (error: unknown) {
+    if (error instanceof UnauthorizedError) {
+      return NextResponse.json({ error: error.message }, { status: 401 });
+    }
+    if (error instanceof ForbiddenError) {
       return NextResponse.json({ error: error.message }, { status: 403 });
     }
     console.error("Provision source error:", error);
@@ -112,3 +131,5 @@ export async function POST(req: NextRequest) {
     );
   }
 }
+
+export const POST = secureRoute(handlePOST);

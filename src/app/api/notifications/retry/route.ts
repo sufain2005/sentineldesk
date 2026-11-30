@@ -1,3 +1,4 @@
+import { secureRoute } from "@/lib/auth/secure-route";
 import { NextRequest, NextResponse } from "next/server";
 import { verifyServerTenantMembership, TenantAccessDeniedError } from "@/lib/tenant/context";
 import { retryNotificationDelivery } from "@/lib/notifications/dispatcher";
@@ -9,7 +10,7 @@ export const dynamic = "force-dynamic";
  * Retries a failed or retrying outbound notification delivery.
  * Increments attempt count and tracks delivery status.
  */
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   try {
     const body = await req.json();
     const {
@@ -54,3 +55,5 @@ export async function POST(req: NextRequest) {
     );
   }
 }
+
+export const POST = secureRoute(handlePOST);

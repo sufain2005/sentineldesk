@@ -1,3 +1,4 @@
+import { checkLoginRateLimit, recordFailedLogin } from "@/lib/auth/rate-limit";
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import { jwtVerify } from "jose";
@@ -7,11 +8,9 @@ import { verifyCsrfProtection } from "@/lib/auth/csrf";
 import { prisma, isDatabaseConnected } from "@/lib/prisma";
 import { Role } from "@prisma/client";
 
-const RAW_SECRET =
-  process.env.NEXTAUTH_SECRET ||
-  process.env.AUTH_SECRET ||
-  "sentineldesk-production-grade-hmac-sha256-signing-secret-2026";
-const SECRET_KEY = new TextEncoder().encode(RAW_SECRET);
+import { signingKey } from "@/lib/auth/secret";
+
+const usedChallenges = new Set<string>();
 
 export async function POST(req: NextRequest) {
   try {
@@ -33,7 +32,7 @@ export async function POST(req: NextRequest) {
     // Verify the temporary MFA-pending token
     let payload;
     try {
-      const verified = await jwtVerify(tempToken, SECRET_KEY);
+      const verified = await jwtVerify(tempToken, signingKey());
       payload = verified.payload as Record<string, unknown>;
     } catch {
       return NextResponse.json(
@@ -47,20 +46,29 @@ export async function POST(req: NextRequest) {
     }
 
     const userId = payload.userId as string;
-    let secret = "JBSWY3DPEHPK3PXP"; // Default base32 demo secret
+    let secret = process.env.NODE_ENV !== "production" && userId === "usr_admin_morgan" ? "JBSWY3DPEHPK3PXP" : ""; // Default base32 demo secret
 
+    const challengeId = "mfa:" + crypto.createHash("sha256").update(tempToken).digest("hex");
+    if (!checkLoginRateLimit(challengeId).allowed) return NextResponse.json({error:"Too many attempts"}, {status:429});
+    recordFailedLogin(challengeId);
     const dbConnected = await isDatabaseConnected();
     if (dbConnected) {
+      const prefix = challengeId + ":attempt:";
+      const attempts = await prisma.sessionRevocation.count({where:{sessionId:{startsWith:prefix}}});
+      if (attempts >= 5) return NextResponse.json({error:"Too many attempts"}, {status:429});
+      try { await prisma.sessionRevocation.create({data:{sessionId:prefix + attempts, userId, expiresAt:new Date(Number(payload.exp) * 1000)}}); }
+      catch { return NextResponse.json({error:"Concurrent verification; retry"}, {status:429}); }
       const user = await prisma.user.findUnique({
         where: { id: userId },
       });
+      if (!user?.mfaSecret) return NextResponse.json({error:"MFA enrollment required"}, {status:403});
       if (user?.mfaSecret) {
         secret = user.mfaSecret;
       }
     }
 
     // Validate TOTP code
-    const isCodeValid = verifyTotpCode(secret, code);
+    const isCodeValid = Boolean(secret) && verifyTotpCode(secret, code);
     if (!isCodeValid) {
       return NextResponse.json(
         { error: "INVALID_MFA_CODE", message: "Incorrect 6-digit MFA code. Please check your authenticator app." },
@@ -68,6 +76,14 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Unique insert consumes this challenge across application instances.
+    if (dbConnected) {
+      try { await prisma.sessionRevocation.create({data:{sessionId:challengeId, userId, expiresAt:new Date(Number(payload.exp) * 1000)}}); }
+      catch { return NextResponse.json({error:"Challenge already used"}, {status:401}); }
+    } else {
+      if (usedChallenges.has(challengeId)) return NextResponse.json({error:"Challenge already used"}, {status:401});
+      usedChallenges.add(challengeId);
+    }
     // Issue elevated administrator session
     const sessionId = crypto.randomUUID();
     const sessionPayload: SessionPayload = {

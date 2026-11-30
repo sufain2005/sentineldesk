@@ -1,3 +1,4 @@
+import { secureRoute } from "@/lib/auth/secure-route";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, isDatabaseConnected } from "@/lib/prisma";
 import { memoryStore } from "@/lib/detection/memory-store";
@@ -21,7 +22,7 @@ interface RouteContext {
  * GET /api/alerts/[id]
  * Fetches an incident alert along with investigation notes and related events.
  */
-export async function GET(req: NextRequest, { params }: RouteContext) {
+async function handleGET(req: NextRequest, { params }: RouteContext) {
   try {
     const alertId = params.id;
     const { searchParams } = new URL(req.url);
@@ -125,7 +126,7 @@ export async function GET(req: NextRequest, { params }: RouteContext) {
  * - action: "assign" (Assign/unassign analyst)
  * - action: "priority" (Update severity)
  */
-export async function PATCH(req: NextRequest, { params }: RouteContext) {
+async function handlePATCH(req: NextRequest, { params }: RouteContext) {
   try {
     const alertId = params.id;
     const body = await req.json();
@@ -208,3 +209,7 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
     );
   }
 }
+
+export const GET = secureRoute(handleGET);
+
+export const PATCH = secureRoute(handlePATCH);

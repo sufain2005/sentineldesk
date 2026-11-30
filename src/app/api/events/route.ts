@@ -1,6 +1,13 @@
+import { secureRoute } from "@/lib/auth/secure-route";
 import { NextRequest, NextResponse } from "next/server";
 import { getTenantEvents } from "@/lib/tenant/scoped-queries";
 import { verifyServerTenantMembership, TenantAccessDeniedError } from "@/lib/tenant/context";
+import {
+  requireSession,
+  requireTenantScope,
+  UnauthorizedError,
+  ForbiddenError,
+} from "@/lib/auth/permissions";
 import { verifyIngestionToken } from "@/lib/ingestion/credentials";
 import { validateIngestionPayload, MAX_PAYLOAD_BYTES } from "@/lib/ingestion/validation";
 import { sanitizeMetadata } from "@/lib/ingestion/sanitization";
@@ -19,30 +26,44 @@ const memoryIngestedEventKeys = new Set<string>();
  * GET /api/events
  * Authenticated dashboard explorer endpoint: fetches logs scoped to organisationId
  */
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   try {
+    const session = await requireSession(req);
     const { searchParams } = new URL(req.url);
-    const orgId = searchParams.get("orgId") || "org_acme_corp";
+    const requestedOrgId = searchParams.get("orgId") || session.organisationId;
     const severity = searchParams.get("severity") || undefined;
     const source = searchParams.get("source") || undefined;
     const search = searchParams.get("search") || undefined;
-    const userId = searchParams.get("userId") || "usr_analyst_alex";
+
+    // Enforce strict tenant isolation against the verified session
+    requireTenantScope(session, requestedOrgId);
 
     // Server-side membership verification
-    await verifyServerTenantMembership(userId, orgId);
+    await verifyServerTenantMembership(session.userId, session.organisationId);
 
     // Scoped query execution
-    const data = await getTenantEvents(orgId, { severity, source, search });
+    const data = await getTenantEvents(session.organisationId, { severity, source, search });
 
     return NextResponse.json({
       success: true,
-      organisationId: orgId,
+      organisationId: session.organisationId,
       isLiveDatabase: data.isLiveDatabase,
       count: data.events.length,
       events: data.events,
     });
   } catch (error) {
-    if (error instanceof TenantAccessDeniedError) {
+    if (error instanceof UnauthorizedError) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "UNAUTHORIZED",
+          message: error.message,
+        },
+        { status: 401 }
+      );
+    }
+
+    if (error instanceof ForbiddenError || error instanceof TenantAccessDeniedError) {
       return NextResponse.json(
         {
           success: false,
@@ -133,7 +154,17 @@ export async function POST(req: NextRequest) {
     // 4. Parse & Validate Payload Schema
     let rawBody;
     try {
-      rawBody = await req.json();
+      const reader = req.body?.getReader();
+      const chunks: Uint8Array[] = [];
+      let bytes = 0;
+      if (reader) while (true) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        bytes += chunk.value.byteLength;
+        if (bytes > MAX_PAYLOAD_BYTES) { await reader.cancel(); return NextResponse.json({error:"PAYLOAD_TOO_LARGE"}, {status:413}); }
+        chunks.push(chunk.value);
+      }
+      rawBody = JSON.parse(Buffer.concat(chunks).toString("utf8"));
     } catch {
       recordIngestionFailure(source.organisationId, "400");
       return NextResponse.json(
@@ -338,3 +369,5 @@ export async function POST(req: NextRequest) {
     );
   }
 }
+
+export const GET = secureRoute(handleGET);

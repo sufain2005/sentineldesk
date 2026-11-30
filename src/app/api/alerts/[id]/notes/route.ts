@@ -1,3 +1,4 @@
+import { secureRoute } from "@/lib/auth/secure-route";
 import { NextRequest, NextResponse } from "next/server";
 import { addIncidentNote } from "@/lib/incidents/lifecycle";
 import { verifyServerTenantMembership, TenantAccessDeniedError } from "@/lib/tenant/context";
@@ -12,7 +13,7 @@ interface RouteContext {
  * POST /api/alerts/[id]/notes
  * Adds a timestamped investigation note to an incident alert.
  */
-export async function POST(req: NextRequest, { params }: RouteContext) {
+async function handlePOST(req: NextRequest, { params }: RouteContext) {
   try {
     const alertId = params.id;
     const body = await req.json();
@@ -49,3 +50,5 @@ export async function POST(req: NextRequest, { params }: RouteContext) {
     );
   }
 }
+
+export const POST = secureRoute(handlePOST);

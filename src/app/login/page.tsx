@@ -126,7 +126,7 @@ export default function LoginPage() {
       });
       const data = await res.json();
       if (res.ok) {
-        setRecoveryToken(data.recoveryTokenPreview);
+        setRecoveryToken(data.recoveryTokenPreview ?? "");
       } else {
         setError(data.error);
       }

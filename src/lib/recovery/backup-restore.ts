@@ -185,12 +185,19 @@ export async function restoreTenantBackup(
   }
 
   const orgId = targetOrgId || snapshot.organisationId;
+  if (orgId !== snapshot.organisationId) throw new Error("Cross-tenant restore prohibited");
+  for (const rows of [snapshot.data.events, snapshot.data.alerts, snapshot.data.notes, snapshot.data.auditRecords, snapshot.data.sources, snapshot.data.notificationDeliveries]) {
+    if (!Array.isArray(rows) || rows.some(row => row.organisationId && row.organisationId !== orgId)) throw new Error("Invalid backup tenant data");
+  }
+  const chainCheck = verifyAuditChain(snapshot.data.auditRecords);
+  if (!chainCheck.isValid) throw new Error("Backup audit chain is invalid");
   const dbConnected = await isDatabaseConnected();
 
   if (dbConnected) {
     // Database transactional restore
     await prisma.$transaction(async (tx) => {
       // Clean existing records for this tenant
+      await tx.notificationConfig.deleteMany({ where: { organisationId: orgId } });
       await tx.notificationDelivery.deleteMany({ where: { organisationId: orgId } });
       await tx.alertNote.deleteMany({ where: { organisationId: orgId } });
       await tx.securityEvent.deleteMany({ where: { organisationId: orgId } });
@@ -290,25 +297,19 @@ export async function restoreTenantBackup(
           },
         });
       }
+      if (snapshot.data.notificationConfig) {
+        const c = snapshot.data.notificationConfig;
+        await tx.notificationConfig.create({data:{organisationId:orgId, channel:c.channel, enabled:c.enabled, recipient:c.recipient, minSeverity:c.minSeverity, includeMinimal:c.includeMinimal}});
+      }
+      for (const d of snapshot.data.notificationDeliveries) {
+        await tx.notificationDelivery.create({data:{id:d.id, organisationId:orgId, alertId:d.alertId, channel:d.channel, recipient:d.recipient, subject:d.subject, payloadSnippet:d.payloadSnippet, status:d.status, attempts:d.attempts, maxAttempts:d.maxAttempts, errorReason:d.errorReason, deliveredAt:d.deliveredAt ? new Date(d.deliveredAt) : null, lastAttemptAt:new Date(d.lastAttemptAt), createdAt:new Date(d.createdAt)}});
+      }
+      const restored = await tx.auditRecord.findMany({where:{organisationId:orgId}});
+      if (!verifyAuditChain(restored as unknown as AuditRecord[]).isValid) throw new Error("Restored audit chain invalid");
     });
   } else {
     // Memory store restore
     memoryStore.restoreTenantData(orgId, snapshot.data);
-  }
-
-  // 2. Validate restored audit chain integrity
-  const restoredAuditRecords = dbConnected
-    ? ((await prisma.auditRecord.findMany({
-        where: { organisationId: orgId },
-        orderBy: { createdAt: "asc" },
-      })) as unknown as AuditRecord[])
-    : memoryStore.getAuditRecords(orgId);
-
-  const chainCheck = verifyAuditChain(restoredAuditRecords);
-  if (!chainCheck.isValid) {
-    throw new Error(
-      `Restored audit chain failed integrity verification: ${chainCheck.reason}`
-    );
   }
 
   return {

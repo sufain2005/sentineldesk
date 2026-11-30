@@ -1,3 +1,4 @@
+import { secureRoute } from "@/lib/auth/secure-route";
 import { NextRequest, NextResponse } from "next/server";
 import { evaluateBruteForceDetection } from "@/lib/detection/engine";
 import { memoryStore } from "@/lib/detection/memory-store";
@@ -13,7 +14,7 @@ export const dynamic = "force-dynamic";
  * Simulates rapid failed logins targeting a specific account and source
  * to demonstrate the sliding-window threshold detection and single-open-alert de-duplication.
  */
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   try {
     const body = await req.json();
     const {
@@ -167,3 +168,5 @@ export async function POST(req: NextRequest) {
     );
   }
 }
+
+export const POST = secureRoute(handlePOST);

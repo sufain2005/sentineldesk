@@ -64,7 +64,7 @@ export function verifyAuditChain(records: AuditRecord[]): {
 
     // 2. Recompute and verify recordHash
     const expectedRecordHash = computeAuditRecordHash(record, record.previousHash || null);
-    if (record.recordHash && record.recordHash !== expectedRecordHash) {
+    if (!record.recordHash || record.recordHash !== expectedRecordHash) {
       return {
         isValid: false,
         verifiedCount: i,
@@ -137,7 +137,9 @@ export async function recordAuditEvent(
         action,
         targetType,
         targetId,
-        createdAt: createdAtStr,
+        userId: userId || null,
+        ipAddress: ipAddress || null,
+      createdAt: createdAtStr,
         details: sanitizedDetails,
       },
       previousHash
@@ -192,6 +194,8 @@ export async function recordAuditEvent(
       action,
       targetType,
       targetId,
+      userId: userId || null,
+      ipAddress: ipAddress || null,
       createdAt: createdAtStr,
       details: sanitizedDetails,
     },
@@ -207,7 +211,7 @@ export async function recordAuditEvent(
     targetType,
     targetId,
     details: sanitizedDetails,
-    ipAddress: ipAddress || "127.0.0.1",
+    ipAddress: ipAddress || null,
     createdAt: createdAtStr,
     previousHash,
     recordHash,

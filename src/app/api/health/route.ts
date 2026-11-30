@@ -1,3 +1,4 @@
+import { secureRoute } from "@/lib/auth/secure-route";
 import { NextRequest, NextResponse } from "next/server";
 import { verifyServerTenantMembership, TenantAccessDeniedError } from "@/lib/tenant/context";
 import { getSystemHealthMetrics } from "@/lib/health/monitoring";
@@ -12,7 +13,7 @@ export const dynamic = "force-dynamic";
  * CRITICAL SOC INVARIANT:
  * Distinguishes "no suspicious events" from "the source stopped reporting".
  */
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const orgId = searchParams.get("orgId") || "org_acme_corp";
@@ -42,3 +43,5 @@ export async function GET(req: NextRequest) {
     );
   }
 }
+
+export const GET = secureRoute(handleGET);
