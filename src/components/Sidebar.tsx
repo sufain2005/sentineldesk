@@ -15,6 +15,8 @@ import {
   Building2,
   ShieldCheck,
   Server,
+  Target,
+  Globe,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useOrganisation } from "@/components/OrganisationProvider";
@@ -48,6 +50,18 @@ const NAV_ITEMS = [
     name: "Event Sources",
     href: "/sources",
     icon: Layers,
+    badge: null,
+  },
+  {
+    name: "Detections & Honeytokens",
+    href: "/detections",
+    icon: Target,
+    badge: null,
+  },
+  {
+    name: "IP Intelligence",
+    href: "/ip-intel",
+    icon: Globe,
     badge: null,
   },
   {

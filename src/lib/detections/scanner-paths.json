@@ -1,0 +1,27 @@
+{
+  "sensitivePaths": [
+    "/.env",
+    "/.git",
+    "/.git/config",
+    "/wp-admin",
+    "/wp-login.php",
+    "/phpmyadmin",
+    "/pma",
+    "/admin-backup",
+    "/server-status",
+    "/actuator",
+    "/actuator/env",
+    "/.aws/credentials",
+    "/config.php.bak"
+  ],
+  "backupExtensions": [
+    ".bak",
+    ".sql",
+    ".zip",
+    ".tar.gz",
+    ".tgz",
+    ".old",
+    ".orig",
+    ".swp"
+  ]
+}

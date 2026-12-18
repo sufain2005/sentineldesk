@@ -112,3 +112,30 @@ npm start
 - Existing audit records and backups using the earlier hash format require an explicitly reviewed migration/archive procedure before rollout. The new verifier seals actor ID and IP address and rejects missing hashes; it deliberately does not silently re-seal historical data. Keep original audit archives intact.
 - Restore supports the original tenant only, validates the audit chain before overwriting, and verifies database records inside the transaction. Database roles with append-only audit triggers may require a separately authorized recovery role; failed transactions roll back.
 - Run `npm run test:security`, `npx tsc --noEmit --incremental false`, and `npm run build`. Regression tests use isolated in-memory state and do not connect to the configured database. Database-backed and email-provider integration checks still require a staging environment.
+
+---
+
+## Week 1 Routes Inventory
+
+- **UI Pages:** `/detections` (Honeytokens & Per-Tenant Thresholds), `/ip-intel` (Suspicious IPs & Blocklist/Allowlist)
+- **APIs:** `/api/honeytokens`, `/api/detections/config`, `/api/ip-intelligence`, `/api/ip-lists`, `/api/blocklist` (ingestion-key read-only), `/api/alerts/[id]/ai-triage` (off by default)
+
+---
+
+## Moving to Vercel Later (Deployment Checklist)
+
+1. **Provision Hosted PostgreSQL** (e.g., Neon, Supabase, or Vercel Postgres) and copy the connection string.
+2. **Configure Environment Variables in Vercel:**
+   - `DATABASE_URL` = your hosted PostgreSQL URL (**required**; in `NODE_ENV=production`, in-memory fallback refuses to start without `DATABASE_URL`)
+   - `SENTINEL_STORAGE_BACKEND` = `"postgres"` (switches sliding windows, rate limits, and idempotency from in-memory to `StateCounter` in Postgres)
+   - `NEXTAUTH_SECRET` = strong 32+ byte random secret (`openssl rand -base64 32`)
+   - `NEXTAUTH_URL` = your deployed Vercel `https://...` URL
+   - `AI_TRIAGE_ENABLED` = `"false"` (or `"true"` with `AI_PROVIDER` + `GEMINI_API_KEY` / `ANTHROPIC_API_KEY`)
+3. **Run Prisma Migrations Against Production DB:**
+   ```bash
+   npx prisma migrate deploy
+   ```
+   *(And apply [`prisma/migrations/rls_and_security.sql`](file:///d:/sentineldesk/prisma/migrations/rls_and_security.sql) and [`prisma/migrations/week1_detections.sql`](file:///d:/sentineldesk/prisma/migrations/week1_detections.sql) if not using Prisma Migrate history.)*
+4. **Update External Website (`Rameez Kitchen`) Env Vars:**
+   - Set `SENTINEL_URL` to your deployed Sentinel Vercel URL and `SENTINEL_KEY` to a freshly provisioned `snt_ingest_...` key.
+5. **Redeploy** both Sentinel Desk and your website on Vercel.

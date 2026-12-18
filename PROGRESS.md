@@ -307,3 +307,26 @@ sentineldesk/
 ## 🎉 Stage 9 Completed: Production README & Documentation
 
 * Created [`README.md`](file:///d:/sentineldesk/README.md) featuring system architecture diagrams, core security capabilities, OWASP Top 10 alignment matrix, local & PostgreSQL quick-start instructions, seeded account reference, and automated verification commands.
+
+
+---
+
+## 🛡️ Week 1 Extension: Multi-Detector Framework, IP Intel, SDK & AI Triage
+
+### Added Features
+1. **Storage Interface (`src/lib/storage/state-store.ts`)**: Pluggable `StateStore` (`inMemoryStateStore` locally, `postgresStateStore` in serverless/Vercel via `SENTINEL_STORAGE_BACKEND`), plus production `DATABASE_URL` enforcement.
+2. **Detector Framework & MITRE ATT&CK (`src/lib/detections/types.ts`, `brute-force.ts`)**: Unified `Detector` interface with MITRE technique/tactic tags (`T1110.001`) wrapping existing brute-force detection without altering its logic.
+3. **New Detections (`src/lib/detections/`)**:
+   - **Credential Stuffing / Password Spraying** (`credential-stuffing.ts`, `T1110.003/T1110.004`)
+   - **Scanner / Reconnaissance** (`scanner-recon.ts`, `scanner-paths.json`, `T1595`)
+   - **Web Injection & SSRF Probing** (`injection-probing.ts`, `T1190`, signal-only)
+   - **Honeytokens** (`honeytokens.ts`, `/api/honeytokens`, `T1078`, Admin-only with CSRF + Sudo + audit logging)
+   - **Per-Tenant Thresholds** (`tenant-config.ts`, `/api/detections/config`, Admin-only + audit-logged)
+   - **UI**: [`src/app/detections/page.tsx`](file:///d:/sentineldesk/src/app/detections/page.tsx)
+4. **IP Intelligence & Recommend-Only Blocklist (`src/lib/ip/intelligence.ts`)**:
+   - Per-IP risk scoring, top suspicious IPs UI ([`src/app/ip-intel/page.tsx`](file:///d:/sentineldesk/src/app/ip-intel/page.tsx)), Admin blocklist/allowlist (`/api/ip-lists`), and ingestion-key-authenticated read-only `GET /api/blocklist`.
+   - Blocks private/loopback IPs and allowlist conflicts from entering the blocklist.
+5. **Connector SDK (`/sdk/sentinel-client/`)**: Zero-dependency server-side TypeScript client (`1.5s` timeout, fail-open, retry backoff, hashed user IDs) + Next.js middleware helper (`nextjs-middleware.ts`).
+6. **Local Simulation Lab (`scripts/simulate/`)**: Localhost-only attack & baseline traffic simulator (`npm run simulate:all`) and detection verifier (`npm run simulate:verify`).
+7. **Advisory AI Triage (`src/lib/ai/triage.ts`, `/api/alerts/[id]/ai-triage`)**: Off by default (`AI_TRIAGE_ENABLED=false`), provider-agnostic (Gemini/Claude), strict `<UNTRUSTED_TELEMETRY_DATA>` delimiting, secret redaction, strict JSON schema validation, labelled `"AI-generated, verify"`.
+8. **Week 1 Tests (`scripts/test-week1-detections.ts`)**: Covers all new detections, boundaries, concurrent dedup, tenant isolation, XSS/CSV sanitization, SDK fail-open, blocklist private-IP rejection, and AI prompt-injection resistance.

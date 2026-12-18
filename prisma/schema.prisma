@@ -54,6 +54,9 @@ model Organisation {
   auditRecords  AuditRecord[]
   notificationConfig     NotificationConfig?
   notificationDeliveries NotificationDelivery[]
+  detectionConfig        TenantDetectionConfig?
+  honeytokens            Honeytoken[]
+  ipListEntries          IpListEntry[]
 
   @@index([slug])
 }
@@ -215,6 +218,11 @@ model SecurityAlert {
   reopenedAt         DateTime?
   reopenedById       String?
 
+  // Week 1: Optional MITRE ATT&CK & Advisory AI Triage fields
+  mitreTechnique     String?
+  mitreTactic        String?
+  aiTriageSummary    Json?
+
   events             SecurityEvent[]
   notes              AlertNote[]
   notifications      NotificationDelivery[]
@@ -318,4 +326,68 @@ model NotificationDelivery {
 
   @@index([organisationId, status])
   @@index([organisationId, createdAt(sort: Desc)])
+}
+
+// -------------------------------------------------------------
+// WEEK 1: DETECTIONS CONFIG, HONEYTOKENS, IP LISTS & STATE STORE
+// -------------------------------------------------------------
+
+model TenantDetectionConfig {
+  id                        String   @id @default(cuid())
+  organisationId            String   @unique
+  bruteForceThreshold       Int      @default(5)
+  bruteForceWindowSec       Int      @default(300)
+  credStuffingUserThreshold Int      @default(10)
+  credStuffingWindowSec     Int      @default(300)
+  scanner404Threshold       Int      @default(15)
+  scannerWindowSec          Int      @default(300)
+  updatedById               String?
+  createdAt                 DateTime @default(now())
+  updatedAt                 DateTime @updatedAt
+
+  organisation              Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+}
+
+model Honeytoken {
+  id             String   @id @default(cuid())
+  organisationId String
+  type           String   // "USERNAME" | "API_KEY" | "HIDDEN_ROUTE"
+  label          String
+  username       String?
+  keyHash        String?  // SHA-256 hash of fake API key (never stored raw, never valid)
+  keyPrefix      String?
+  routePath      String?
+  createdById    String?
+  createdAt      DateTime @default(now())
+
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@index([organisationId])
+}
+
+model IpListEntry {
+  id             String   @id @default(cuid())
+  organisationId String
+  ipAddress      String
+  listType       String   // "BLOCKLIST" | "ALLOWLIST"
+  reason         String
+  createdById    String?
+  createdAt      DateTime @default(now())
+
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@unique([organisationId, ipAddress, listType])
+  @@index([organisationId, listType])
+}
+
+model StateCounter {
+  id         String   @id @default(cuid())
+  bucketKey  String
+  member     String
+  occurredAt DateTime @default(now())
+  expiresAt  DateTime
+
+  @@unique([bucketKey, member])
+  @@index([bucketKey, occurredAt])
+  @@index([expiresAt])
 }

@@ -13,7 +13,11 @@ import { validateIngestionPayload, MAX_PAYLOAD_BYTES } from "@/lib/ingestion/val
 import { sanitizeMetadata } from "@/lib/ingestion/sanitization";
 import { checkSourceIngestionQuota } from "@/lib/ingestion/rate-limit";
 import { prisma, isDatabaseConnected } from "@/lib/prisma";
-import { evaluateBruteForceDetection } from "@/lib/detection/engine";
+import { evaluateBruteForceDetection, DETECTION_RULE_ID } from "@/lib/detection/engine";
+import { getRegisteredDetectors, evaluateRegisteredDetectors } from "@/lib/detections/types";
+import "@/lib/detections";
+import { getTenantDetectionConfig } from "@/lib/detections/tenant-config";
+import { getStateStore } from "@/lib/storage/state-store";
 import { memoryStore } from "@/lib/detection/memory-store";
 import { recordIngestionFailure, updateSourceHeartbeat } from "@/lib/health/monitoring";
 
@@ -240,6 +244,43 @@ export async function POST(req: NextRequest) {
           });
         }
 
+        // Evaluate Week 1 registered detectors (credential stuffing, scanner, injection, honeytokens)
+        const [thresholds, stateStore] = await Promise.all([
+          getTenantDetectionConfig(source.organisationId),
+          getStateStore(),
+        ]);
+        const otherDetectors = getRegisteredDetectors().filter((d) => d.id !== DETECTION_RULE_ID);
+        for (const detector of otherDetectors) {
+          await detector
+            .evaluate(
+              {
+                id: createdEvent.id,
+                organisationId: source.organisationId,
+                eventSourceId: source.id,
+                sourceName: source.name,
+                eventType: validData.eventType,
+                account: validData.account,
+                sourceIp: validData.sourceIp,
+                severity: validData.severity,
+                action: validData.action,
+                occurredAt: validData.occurredAt,
+                userAgent: validData.userAgent,
+                path: typeof sanitizedMetadata?.path === "string" ? sanitizedMetadata.path : undefined,
+                method: typeof sanitizedMetadata?.method === "string" ? sanitizedMetadata.method : undefined,
+                statusCode: typeof sanitizedMetadata?.statusCode === "number" ? sanitizedMetadata.statusCode : undefined,
+                metadata: sanitizedMetadata,
+              },
+              {
+                organisationId: source.organisationId,
+                eventSourceId: source.id,
+                sourceName: source.name,
+                thresholds,
+                stateStore,
+              }
+            )
+            .catch((e) => console.error(`Detector ${detector.id} error:`, e));
+        }
+
         return NextResponse.json(
           {
             success: true,
@@ -335,6 +376,43 @@ export async function POST(req: NextRequest) {
         occurredAt: validData.occurredAt,
         eventId: memEventId,
       });
+    }
+
+    // Evaluate Week 1 registered detectors in-memory
+    const [thresholds, stateStore] = await Promise.all([
+      getTenantDetectionConfig(source.organisationId),
+      getStateStore(),
+    ]);
+    const otherDetectors = getRegisteredDetectors().filter((d) => d.id !== DETECTION_RULE_ID);
+    for (const detector of otherDetectors) {
+      await detector
+        .evaluate(
+          {
+            id: memEventId,
+            organisationId: source.organisationId,
+            eventSourceId: source.id,
+            sourceName: source.name,
+            eventType: validData.eventType,
+            account: validData.account,
+            sourceIp: validData.sourceIp,
+            severity: validData.severity,
+            action: validData.action,
+            occurredAt: validData.occurredAt,
+            userAgent: validData.userAgent,
+            path: typeof sanitizedMetadata?.path === "string" ? sanitizedMetadata.path : undefined,
+            method: typeof sanitizedMetadata?.method === "string" ? sanitizedMetadata.method : undefined,
+            statusCode: typeof sanitizedMetadata?.statusCode === "number" ? sanitizedMetadata.statusCode : undefined,
+            metadata: sanitizedMetadata,
+          },
+          {
+            organisationId: source.organisationId,
+            eventSourceId: source.id,
+            sourceName: source.name,
+            thresholds,
+            stateStore,
+          }
+        )
+        .catch((e) => console.error(`Detector ${detector.id} error:`, e));
     }
 
     return NextResponse.json(

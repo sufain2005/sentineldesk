@@ -14,6 +14,9 @@
     "prisma:push": "prisma db push",
     "prisma:seed": "prisma db seed",
     "prisma:migrate": "prisma migrate dev",
+    "simulate:all": "tsx scripts/simulate/run-all.ts",
+    "simulate:verify": "tsx scripts/simulate/verify-detections.ts",
+    "test:week1": "tsx scripts/test-week1-detections.ts",
     "test:security": "tsx scripts/test-security-regressions.ts"
   },
   "dependencies": {

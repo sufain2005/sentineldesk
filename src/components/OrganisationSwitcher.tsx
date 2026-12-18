@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { createPortal } from "react-dom";
 import { Building2, ShieldAlert, CheckCircle, X, ShieldX, Database } from "lucide-react";
 import { useOrganisation } from "@/components/OrganisationProvider";
 
@@ -99,61 +100,64 @@ export function OrganisationSwitcher() {
         </button>
       </div>
 
-      {/* Security Demonstration Modal */}
-      {testResult.show && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="w-full max-w-lg rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 p-6 shadow-2xl space-y-4">
-            <div className="flex items-start justify-between">
-              <div className="flex items-center gap-3">
-                <div className="p-2.5 rounded-lg bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400">
-                  <CheckCircle className="w-6 h-6" />
+      {/* Security Demonstration Modal (portaled to body so sticky header blur never clips it) */}
+      {testResult.show &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs overflow-y-auto">
+            <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 p-6 shadow-2xl space-y-4">
+              <div className="flex items-start justify-between">
+                <div className="flex items-center gap-3">
+                  <div className="p-2.5 rounded-lg bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400">
+                    <CheckCircle className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                      {testResult.title}
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      OWASP Multi-Tenant Data Isolation Test
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                    {testResult.title}
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    OWASP Multi-Tenant Data Isolation Test
-                  </p>
+                <button
+                  type="button"
+                  onClick={() => setTestResult({ show: false })}
+                  className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800 text-xs space-y-2">
+                <p className="font-semibold text-slate-800 dark:text-slate-200">
+                  Security Scenario:
+                </p>
+                <p className="text-slate-600 dark:text-slate-400">
+                  User <strong>{currentUser.name}</strong> (authenticated to <em>{currentOrg.name}</em>) attempted to query logs for <em>CyberShield Logistics</em> by altering the organisation parameter.
+                </p>
+                <div className="p-2.5 rounded bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/50 text-rose-800 dark:text-rose-300 font-mono text-[11px]">
+                  {testResult.message}
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setTestResult({ show: false })}
-                className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
 
-            <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800 text-xs space-y-2">
-              <p className="font-semibold text-slate-800 dark:text-slate-200">
-                Security Scenario:
+              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                <strong>Why this matters:</strong> Sentinel Desk enforces membership on the server and rejects client-supplied IDs without valid database membership records.
               </p>
-              <p className="text-slate-600 dark:text-slate-400">
-                Analyst <strong>Alex Chen</strong> (authenticated to <em>Acme Corp</em>) attempted to query logs for <em>CyberShield Logistics</em> by altering the organisation parameter.
-              </p>
-              <div className="p-2.5 rounded bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/50 text-rose-800 dark:text-rose-300 font-mono text-[11px]">
-                {testResult.message}
+
+              <div className="flex justify-end pt-2 border-t border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setTestResult({ show: false })}
+                  className="px-4 py-1.5 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold hover:opacity-90 transition"
+                >
+                  Dismiss
+                </button>
               </div>
             </div>
-
-            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              <strong>Why this matters:</strong> Sentinel Desk enforces membership on the server and rejects client-supplied IDs without valid database membership records.
-            </p>
-
-            <div className="flex justify-end pt-2 border-t border-slate-200 dark:border-slate-800">
-              <button
-                type="button"
-                onClick={() => setTestResult({ show: false })}
-                className="px-4 py-1.5 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold hover:opacity-90 transition"
-              >
-                Dismiss
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </>
   );
 }

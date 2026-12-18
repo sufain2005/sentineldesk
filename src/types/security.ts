@@ -55,6 +55,9 @@ export interface SecurityAlert {
   account: string;
   source: string;
   detectionRule: string;
+  mitreTechnique?: string | null;
+  mitreTactic?: string | null;
+  aiTriageSummary?: Record<string, unknown> | null;
   resolutionReason?: ResolutionReason | null;
   resolutionNotes?: string | null;
   resolvedAt?: string | null;
@@ -84,7 +87,10 @@ export type AuditAction =
   | "ORGANISATION_INITIALIZED"
   | "NOTIFICATION_CONFIG_UPDATED"
   | "NOTIFICATION_DISPATCHED"
-  | "NOTIFICATION_RETRIED";
+  | "NOTIFICATION_RETRIED"
+  | "HONEYTOKEN_CREATED"
+  | "HONEYTOKEN_DELETED"
+  | "IP_LIST_UPDATED";
 
 export interface AuditRecord {
   id: string;
@@ -92,7 +98,7 @@ export interface AuditRecord {
   userId?: string | null;
   userName?: string | null;
   action: AuditAction;
-  targetType: "ALERT" | "USER" | "EVENT_SOURCE" | "DETECTION_RULE" | "EXPORT" | "ORGANISATION" | "NOTIFICATION";
+  targetType: "ALERT" | "USER" | "EVENT_SOURCE" | "DETECTION_RULE" | "EXPORT" | "ORGANISATION" | "NOTIFICATION" | "HONEYTOKEN" | "IP_LIST";
   targetId: string;
   details?: Record<string, unknown>;
   ipAddress?: string | null;

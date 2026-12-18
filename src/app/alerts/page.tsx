@@ -27,6 +27,7 @@ import {
   ShieldCheck,
   ArrowRight,
   X,
+  Sparkles,
 } from "lucide-react";
 import { StatusBanner } from "@/components/StatusBanner";
 import { SeverityBadge } from "@/components/SeverityBadge";
@@ -85,6 +86,40 @@ export default function AlertsPage() {
   // Reopen Modal State
   const [reopenModalOpen, setReopenModalOpen] = useState(false);
   const [reopenReason, setReopenReason] = useState("");
+
+  // Optional Advisory AI Triage State (off by default via AI_TRIAGE_ENABLED)
+  const [aiTriageLoading, setAiTriageLoading] = useState(false);
+  const [aiTriageError, setAiTriageError] = useState<string | null>(null);
+  const [aiTriageResult, setAiTriageResult] = useState<{
+    whatHappened: string;
+    likelyAttackType: string;
+    confidence: string;
+    recommendedActions: string[];
+    label: string;
+  } | null>(null);
+
+  const handleRunAiTriage = async () => {
+    if (!triageAlert) return;
+    setAiTriageLoading(true);
+    setAiTriageError(null);
+    try {
+      const res = await fetch(`/api/alerts/${triageAlert.id}/ai-triage`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-sentinel-csrf": "1" },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setAiTriageError(data.message || data.error || "AI triage unavailable.");
+      } else {
+        setAiTriageResult(data.triage);
+      }
+    } catch {
+      setAiTriageError("Failed to contact AI triage service.");
+    } finally {
+      setAiTriageLoading(false);
+    }
+  };
 
   const toggleExpand = (id: string) => {
     setExpandedAlerts((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -577,6 +612,11 @@ export default function AlertsPage() {
                         Resolution: {alert.resolutionReason}
                       </span>
                     )}
+                    {alert.mitreTechnique && (
+                      <span className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-purple-100 dark:bg-purple-950/60 text-purple-800 dark:text-purple-300 border border-purple-200 dark:border-purple-800">
+                        MITRE {alert.mitreTechnique}{alert.mitreTactic ? ` · ${alert.mitreTactic}` : ""}
+                      </span>
+                    )}
                     <span className="px-2 py-0.5 rounded text-[10px] font-mono font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
                       {alert.matchedEventsCount} events grouped
                     </span>
@@ -753,6 +793,39 @@ export default function AlertsPage() {
                   )}
                 </div>
               </div>
+            </div>
+
+            {/* Advisory AI Triage Assistant (Feature-Flagged) */}
+            <div className="p-3.5 rounded-xl bg-indigo-50/50 dark:bg-indigo-950/20 border border-indigo-200 dark:border-indigo-900/50 space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 font-semibold text-indigo-900 dark:text-indigo-200">
+                  <Sparkles className="w-4 h-4 text-indigo-500" />
+                  <span>Advisory AI Triage</span>
+                  <span className="px-1.5 py-0.5 rounded text-[10px] bg-amber-500/15 text-amber-700 dark:text-amber-300 font-mono">
+                    AI-generated, verify
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={aiTriageLoading}
+                  onClick={handleRunAiTriage}
+                  className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-semibold disabled:opacity-50"
+                >
+                  {aiTriageLoading ? "Analyzing..." : "Generate Advisory Summary"}
+                </button>
+              </div>
+              {aiTriageError && <p className="text-amber-700 dark:text-amber-300">{aiTriageError}</p>}
+              {aiTriageResult && (
+                <div className="space-y-1.5 pt-1 text-slate-700 dark:text-slate-300">
+                  <p><strong>What Happened:</strong> {aiTriageResult.whatHappened}</p>
+                  <p><strong>Likely Attack Type:</strong> {aiTriageResult.likelyAttackType} ({aiTriageResult.confidence} confidence)</p>
+                  <ul className="list-disc pl-4 space-y-0.5">
+                    {aiTriageResult.recommendedActions.map((act, idx) => (
+                      <li key={idx}>{act}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
 
             {/* Resolution Information Banner (If Resolved) */}

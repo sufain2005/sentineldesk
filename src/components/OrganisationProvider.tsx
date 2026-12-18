@@ -1,6 +1,7 @@
 "use client";
 
 import React, { createContext, useContext, useState, useEffect } from "react";
+import { usePathname } from "next/navigation";
 import { DEMO_ORGANISATIONS, DEMO_ANALYST_USER } from "@/lib/tenant/context";
 
 interface Organisation {
@@ -29,6 +30,7 @@ interface OrganisationContextType {
 const OrganisationContext = createContext<OrganisationContextType | undefined>(undefined);
 
 export function OrganisationProvider({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
   const [currentOrg, setCurrentOrg] = useState<Organisation>(DEMO_ORGANISATIONS[0]);
   const [currentUser, setCurrentUser] = useState<UserProfileContext>({
     id: DEMO_ANALYST_USER.id,
@@ -42,7 +44,7 @@ export function OrganisationProvider({ children }: { children: React.ReactNode }
   useEffect(() => {
     async function syncSession() {
       try {
-        const res = await fetch("/api/auth/me");
+        const res = await fetch("/api/auth/me", { cache: "no-store" });
         if (res.ok) {
           const data = await res.json();
           if (data.authenticated && data.session) {
@@ -78,7 +80,7 @@ export function OrganisationProvider({ children }: { children: React.ReactNode }
     }
 
     syncSession();
-  }, []);
+  }, [pathname]);
 
   const switchOrganisation = (orgId: string) => {
     const target = DEMO_ORGANISATIONS.find((o) => o.id === orgId);
