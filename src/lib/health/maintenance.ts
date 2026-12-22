@@ -3,6 +3,7 @@ import { evaluateSourceLiveness, SILENCE_THRESHOLD_MS } from "@/lib/health/monit
 import { retryNotificationDelivery } from "@/lib/notifications/dispatcher";
 import { getStateStore } from "@/lib/storage/state-store";
 import { recordAuditEvent } from "@/lib/audit/tamper-evident";
+import { expireResponseActionsBatch } from "@/lib/response/actions";
 
 export interface MaintenanceSummary {
   success: boolean;
@@ -28,12 +29,13 @@ export async function runMaintenanceJob(): Promise<MaintenanceSummary> {
   let expiredRecordsCleaned = 0;
 
   if (!dbConnected) {
+    expiredRecordsCleaned += await expireResponseActionsBatch().catch(() => 0);
     return {
       success: true,
       mode: "memory",
       retriedNotifications: 0,
       silentSourcesFlagged: 0,
-      expiredRecordsCleaned: 0,
+      expiredRecordsCleaned,
       durationMs: Date.now() - start,
     };
   }
@@ -102,6 +104,7 @@ export async function runMaintenanceJob(): Promise<MaintenanceSummary> {
     prisma.ipEnrichmentCache.deleteMany({ where: { expiresAt: { lte: now } } }),
   ]);
   expiredRecordsCleaned += r1.count + r2.count + r3.count + r4.count + r5.count;
+  expiredRecordsCleaned += await expireResponseActionsBatch().catch(() => 0);
 
   const oldEvents = await prisma.securityEvent.findMany({
     where: { occurredAt: { lt: eventCutoff } },

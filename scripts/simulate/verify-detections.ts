@@ -58,6 +58,22 @@ async function main() {
       ),
     },
     {
+      name: "Correlation: Recon-then-Exploit Chain (T1595 -> T1190)",
+      pass: alerts.some(
+        (a) =>
+          a.detectionRule.startsWith("builtin_recon_exploit") &&
+          a.description.includes("198.51.100.120")
+      ),
+    },
+    {
+      name: "Correlation: Account Takeover Chain (T1078)",
+      pass: alerts.some(
+        (a) =>
+          a.detectionRule.startsWith("builtin_ato") &&
+          a.account.includes("sim.ato@acme.test")
+      ),
+    },
+    {
       name: "Zero False Positives on Normal Baseline (203.0.113.10)",
       pass: !alerts.some((a) => a.description.includes("203.0.113.10")),
     },

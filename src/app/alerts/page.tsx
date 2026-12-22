@@ -121,6 +121,34 @@ export default function AlertsPage() {
     }
   };
 
+  const handleProposeQuickAction = async (actionType: "BLOCK_IP" | "NOTIFY") => {
+    if (!triageAlert) return;
+    const extractedIp = triageAlert.account.startsWith("ip:")
+      ? triageAlert.account.slice(3)
+      : triageTimeline[0]?.sourceIp || "";
+    const target = actionType === "BLOCK_IP" ? extractedIp : triageAlert.account;
+    if (!target) {
+      setActionSuccessToast("No public IP target found on this alert — propose manually on /responses.");
+      return;
+    }
+    const res = await fetch("/api/responses", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-sentinel-csrf": "1" },
+      body: JSON.stringify({
+        actionType,
+        target,
+        alertId: triageAlert.id,
+        reason: `Proposed from incident ${triageAlert.id}: ${triageAlert.title}`,
+      }),
+    });
+    const d = await res.json();
+    if (res.ok) {
+      setActionSuccessToast(`SOAR action proposed (${d.action.actionType} -> ${d.action.target}). Review in /responses.`);
+    } else {
+      setActionSuccessToast(`Action rejected: ${d.error || "failed safety check"}`);
+    }
+  };
+
   const toggleExpand = (id: string) => {
     setExpandedAlerts((prev) => ({ ...prev, [id]: !prev[id] }));
   };
@@ -826,6 +854,29 @@ export default function AlertsPage() {
                   </ul>
                 </div>
               )}
+            </div>
+
+            {/* Quick SOAR Proposal Strip */}
+            <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-amber-50/50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/50 text-xs">
+              <span className="font-semibold text-amber-900 dark:text-amber-200">
+                SOAR Response Proposal (Admin approval required):
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleProposeQuickAction("BLOCK_IP")}
+                  className="px-2.5 py-1 rounded bg-rose-600 hover:bg-rose-500 text-white font-semibold cursor-pointer"
+                >
+                  Propose Block IP
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleProposeQuickAction("NOTIFY")}
+                  className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-semibold cursor-pointer"
+                >
+                  Propose Notify Webhook
+                </button>
+              </div>
             </div>
 
             {/* Resolution Information Banner (If Resolved) */}

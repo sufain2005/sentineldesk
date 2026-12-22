@@ -46,3 +46,36 @@ await client.sendBatch([
   { type: "http.scan.probe", outcome: "BLOCKED", ip: "203.0.113.10", path: "/.env", statusCode: 404 },
 ]);
 ```
+
+## Cached Blocklist Enforcement (`isBlocked` + Middleware)
+
+```ts
+// Next.js middleware (middleware.ts)
+import { NextResponse, type NextRequest } from "next/server";
+import {
+  createSentinelMiddleware,
+  createNextBlocklistGuard,
+} from "@sentineldesk/client/src/nextjs-middleware";
+
+const reportToSentinel = createSentinelMiddleware();
+const isRequestBlocked = createNextBlocklistGuard();
+
+export async function middleware(req: NextRequest) {
+  if (await isRequestBlocked(req)) {
+    return NextResponse.json({ error: "Access denied" }, { status: 403 });
+  }
+  const res = NextResponse.next();
+  void reportToSentinel(req, res);
+  return res;
+}
+```
+
+### Express.js Backend Example
+
+```ts
+import express from "express";
+import { createExpressMiddleware } from "@sentineldesk/client/src/express-middleware";
+
+const app = express();
+app.use(createExpressMiddleware());
+```

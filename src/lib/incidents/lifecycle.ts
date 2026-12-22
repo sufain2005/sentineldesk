@@ -1,6 +1,7 @@
 import { prisma, isDatabaseConnected } from "@/lib/prisma";
 import { memoryStore } from "@/lib/detection/memory-store";
 import { recordAuditEvent } from "@/lib/audit/tamper-evident";
+import { recordRuleFalsePositive } from "@/lib/detections/correlation";
 import {
   AlertStatus,
   Severity,
@@ -153,6 +154,10 @@ export async function transitionIncidentStatus(
       include: { assignedTo: true },
     });
 
+    if (newStatus === "RESOLVED" && resolutionReason === "FALSE_POSITIVE") {
+      await recordRuleFalsePositive(organisationId, alert.detectionRule);
+    }
+
     // Record append-only tamper-evident audit entry
     await recordAuditEvent({
       organisationId,
@@ -227,6 +232,10 @@ export async function transitionIncidentStatus(
   const updated = memoryStore.updateAlert(alertId, updates);
   if (!updated) {
     throw new Error("Failed to update memory alert.");
+  }
+
+  if (newStatus === "RESOLVED" && resolutionReason === "FALSE_POSITIVE") {
+    await recordRuleFalsePositive(organisationId, alert.detectionRule);
   }
 
   await recordAuditEvent({

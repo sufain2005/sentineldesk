@@ -18,6 +18,7 @@
     "simulate:verify": "tsx scripts/simulate/verify-detections.ts",
     "test:week1": "tsx scripts/test-week1-detections.ts",
     "test:phase-a": "tsx scripts/test-phase-a.ts",
+    "test:week2": "tsx scripts/test-week2.ts",
     "test:postgres": "tsx scripts/test-postgres.ts",
     "test:security": "tsx scripts/test-security-regressions.ts"
   },

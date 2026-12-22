@@ -1,4 +1,5 @@
 import { sendEmail } from "./email";
+import { retryRawSignedWebhook } from "@/lib/response/webhook";
 import { prisma, isDatabaseConnected } from "@/lib/prisma";
 import { memoryStore } from "@/lib/detection/memory-store";
 import { appendAuditRecord } from "@/lib/audit/tamper-evident";
@@ -369,8 +370,17 @@ export async function retryNotificationDelivery(
   let isFailed = mockTransportFailure;
   if (!isFailed) {
     try {
-      if (delivery.channel !== "EMAIL") throw new Error("Unsupported transport");
-      await sendEmail(delivery.recipient, delivery.subject, delivery.payloadSnippet);
+      if (delivery.channel === "WEBHOOK") {
+        const res = await retryRawSignedWebhook({
+          url: delivery.recipient,
+          payloadJson: delivery.payloadSnippet,
+        });
+        if (!res.ok) throw new Error(res.error || "Webhook retry failed");
+      } else if (delivery.channel !== "EMAIL") {
+        throw new Error("Unsupported transport");
+      } else {
+        await sendEmail(delivery.recipient, delivery.subject, delivery.payloadSnippet);
+      }
     } catch { isFailed = true; }
   }
   const newStatus: DeliveryStatus = isFailed
@@ -463,4 +473,61 @@ export async function getTenantNotificationDeliveries(
   }
 
   return memoryStore.getNotificationDeliveries(organisationId, limit);
+}
+
+/**
+ * Records a webhook notification attempt (SOAR NOTIFY / REVOKE_SESSIONS) in the delivery queue
+ * so failed deliveries automatically enter RETRYING and appear in System Health.
+ */
+export async function enqueueWebhookNotificationDelivery(params: {
+  organisationId: string;
+  alertId: string;
+  recipientUrl: string;
+  subject: string;
+  payloadJson: string;
+  delivered: boolean;
+  errorReason?: string | null;
+}): Promise<void> {
+  const now = new Date();
+  const status: DeliveryStatus = params.delivered ? "DELIVERED" : "RETRYING";
+  const deliveryId = `del_wh_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+  const dbConnected = await isDatabaseConnected();
+
+  if (dbConnected) {
+    await prisma.notificationDelivery.create({
+      data: {
+        id: deliveryId,
+        organisationId: params.organisationId,
+        alertId: params.alertId,
+        channel: "WEBHOOK",
+        recipient: params.recipientUrl,
+        subject: params.subject,
+        payloadSnippet: params.payloadJson.slice(0, 1500),
+        status: status as any,
+        attempts: 1,
+        maxAttempts: 3,
+        errorReason: params.delivered ? null : params.errorReason || "Initial webhook delivery failed",
+        deliveredAt: params.delivered ? now : null,
+        lastAttemptAt: now,
+      },
+    });
+    return;
+  }
+
+  memoryStore.addNotificationDelivery({
+    id: deliveryId,
+    organisationId: params.organisationId,
+    alertId: params.alertId,
+    channel: "WEBHOOK",
+    recipient: params.recipientUrl,
+    subject: params.subject,
+    payloadSnippet: params.payloadJson.slice(0, 1500),
+    status,
+    attempts: 1,
+    maxAttempts: 3,
+    errorReason: params.delivered ? null : params.errorReason || "Initial webhook delivery failed",
+    deliveredAt: params.delivered ? now.toISOString() : null,
+    lastAttemptAt: now.toISOString(),
+    createdAt: now.toISOString(),
+  });
 }

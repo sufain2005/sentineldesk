@@ -58,6 +58,10 @@ model Organisation {
   detectionConfig        TenantDetectionConfig?
   honeytokens            Honeytoken[]
   ipListEntries          IpListEntry[]
+  savedSearches          SavedSearch[]
+  correlationRules       CorrelationRule[]
+  responseActions        ResponseAction[]
+  responseSettings       ResponseSettings?
 
   @@index([slug])
 }
@@ -191,6 +195,7 @@ model SecurityEvent {
   @@index([organisationId, timestamp(sort: Desc)])
   @@index([organisationId, occurredAt(sort: Desc)])
   @@index([organisationId, account])
+  @@index([organisationId, sourceIp])
   @@index([organisationId, eventType])
   @@index([organisationId, severity])
   @@index([organisationId, eventSourceId])
@@ -429,4 +434,85 @@ model RateLimitBucket {
   expiresAt  DateTime
 
   @@index([expiresAt])
+}
+
+// -------------------------------------------------------------
+// PHASE B: SAVED SEARCHES, CORRELATION RULES & SOAR RESPONSE
+// -------------------------------------------------------------
+
+model SavedSearch {
+  id             String   @id @default(cuid())
+  organisationId String
+  userId         String
+  name           String
+  query          String
+  filters        Json?
+  createdAt      DateTime @default(now())
+
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@index([organisationId, userId])
+}
+
+model CorrelationRule {
+  id                 String   @id @default(cuid())
+  organisationId     String
+  name               String
+  description        String
+  ruleType           String   // "THRESHOLD" | "DISTINCT_COUNT" | "SEQUENCE"
+  definition         Json
+  severity           Severity @default(HIGH)
+  mitreTechnique     String?
+  mitreTactic        String?
+  enabled            Boolean  @default(true)
+  isBuiltin          Boolean  @default(false)
+  autoProposeAction  String?  // Optional: "BLOCK_IP" | "REVOKE_SESSIONS" | "NOTIFY"
+  autoRun            Boolean  @default(false)
+  falsePositiveCount Int      @default(0)
+  triggeredCount     Int      @default(0)
+  createdById        String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  organisation       Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@index([organisationId, enabled])
+}
+
+model ResponseAction {
+  id             String   @id @default(cuid())
+  organisationId String
+  alertId        String?
+  ruleId         String?
+  actionType     String   // "BLOCK_IP" | "REVOKE_SESSIONS" | "NOTIFY"
+  target         String
+  payload        Json?
+  status         String   // "PROPOSED" | "APPROVED" | "EXECUTED" | "REJECTED" | "FAILED" | "EXPIRED" | "DRY_RUN"
+  autoRun        Boolean  @default(false)
+  proposedById   String?
+  approvedById   String?
+  expiresAt      DateTime?
+  executedAt     DateTime?
+  resultSummary  String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@index([organisationId, status])
+  @@index([expiresAt])
+}
+
+model ResponseSettings {
+  id                    String   @id @default(cuid())
+  organisationId        String   @unique
+  killSwitchEnabled     Boolean  @default(false)
+  dryRunMode            Boolean  @default(false)
+  maxBlockDurationHours Int      @default(24)
+  autoActionMaxPerHour  Int      @default(10)
+  webhookUrl            String?
+  revokeWebhookUrl      String?
+  updatedAt             DateTime @updatedAt
+
+  organisation          Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
 }

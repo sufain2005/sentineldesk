@@ -20,6 +20,7 @@ export interface SentinelClientConfig {
   maxRetries?: number;
   batchSize?: number;
   hashUserId?: boolean;
+  blocklistCacheTtlMs?: number;
 }
 
 function maskOrHashUserId(userId?: string, hashIt = true): string {
@@ -60,7 +61,10 @@ export class SentinelClient {
   private readonly maxRetries: number;
   private readonly batchSize: number;
   private readonly hashUserId: boolean;
+  private readonly blocklistCacheTtlMs: number;
   private queue: SentinelEventInput[] = [];
+  private blocklistCache: Set<string> = new Set();
+  private blocklistCacheExpiresAt = 0;
 
   constructor(config: SentinelClientConfig = {}) {
     if (typeof window !== "undefined") {
@@ -72,6 +76,7 @@ export class SentinelClient {
     this.maxRetries = config.maxRetries ?? 2;
     this.batchSize = config.batchSize ?? 10;
     this.hashUserId = config.hashUserId ?? true;
+    this.blocklistCacheTtlMs = config.blocklistCacheTtlMs ?? 30_000;
   }
 
   /**
@@ -220,6 +225,77 @@ export class SentinelClient {
     const batch = this.queue.splice(0, Math.min(100, Math.max(this.batchSize, this.queue.length)));
     await this.sendBatch(batch);
   }
+
+  /**
+   * Fetches and caches (short TTL, fail-open) whether an IP is in the tenant blocklist
+   * exposed at GET /api/blocklist. Never throws and never logs apiKey.
+   */
+  async isBlocked(ip: string): Promise<boolean> {
+    const targetIp = ip.trim().toLowerCase();
+    if (!targetIp || !this.baseUrl || !this.apiKey) {
+      return false;
+    }
+
+    const now = Date.now();
+    if (now < this.blocklistCacheExpiresAt) {
+      return this.blocklistCache.has(targetIp);
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+
+    try {
+      const res = await fetch(`${this.baseUrl}/api/blocklist`, {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${this.apiKey}`,
+        },
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+
+      if (!res.ok) {
+        return false;
+      }
+
+      const data = (await res.json().catch(() => null)) as
+        | { blocklist?: Array<{ ipAddress?: string }> }
+        | null;
+
+      if (!data || !Array.isArray(data.blocklist)) {
+        return false;
+      }
+
+      const nextSet = new Set<string>();
+      for (const entry of data.blocklist) {
+        if (typeof entry.ipAddress === "string" && entry.ipAddress.trim()) {
+          nextSet.add(entry.ipAddress.trim().toLowerCase());
+        }
+      }
+
+      this.blocklistCache = nextSet;
+      this.blocklistCacheExpiresAt = Date.now() + this.blocklistCacheTtlMs;
+      return nextSet.has(targetIp);
+    } catch {
+      clearTimeout(timer);
+      return false;
+    }
+  }
+}
+
+const sharedBlocklistClients = new Map<string, SentinelClient>();
+
+export async function isBlocked(
+  ip: string,
+  config?: SentinelClientConfig
+): Promise<boolean> {
+  const key = (config?.sentinelUrl || process.env.SENTINEL_URL || "default").replace(/\/+$/, "");
+  let client = sharedBlocklistClients.get(key);
+  if (!client || config?.apiKey) {
+    client = new SentinelClient(config);
+    sharedBlocklistClients.set(key, client);
+  }
+  return client.isBlocked(ip);
 }
 
 export async function sendEvent(

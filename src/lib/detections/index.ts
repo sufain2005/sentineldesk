@@ -3,6 +3,7 @@ import "./credential-stuffing";
 import "./scanner-recon";
 import "./injection-probing";
 import "./honeytokens";
+import "./correlation";
 
 import { getStateStore } from "@/lib/storage/state-store";
 import { getTenantDetectionConfig } from "./tenant-config";

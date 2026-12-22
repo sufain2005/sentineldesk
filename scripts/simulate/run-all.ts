@@ -92,11 +92,66 @@ async function main() {
     metadata: { path: "/products?id=1 UNION SELECT * FROM users", method: "GET", statusCode: 400 },
   });
 
+  // 6. Week 2 Correlation Scenarios: Recon-then-Exploit & Account Takeover Chain
+  console.log("6. Sending Correlation scenario: Recon -> Injection (198.51.100.120)...");
+  await postEvent({
+    eventType: "http.scan.probe",
+    account: "anonymous",
+    sourceIp: "198.51.100.120",
+    severity: "MEDIUM",
+    action: "BLOCKED",
+    metadata: { path: "/.env", method: "GET", statusCode: 404 },
+  });
+  await new Promise((r) => setTimeout(r, 25));
+  await postEvent({
+    eventType: "http.error.response",
+    account: "anonymous",
+    sourceIp: "198.51.100.120",
+    severity: "HIGH",
+    action: "ALLOWED",
+    metadata: { path: "/orders?id=1 UNION SELECT passwordHash FROM users", method: "GET", statusCode: 400 },
+  });
+
+  console.log("7. Sending Correlation scenario: Account Takeover Chain (sim.ato@acme.test)...");
+  await postEvent({
+    eventType: "auth.login.failed",
+    account: "sim.ato@acme.test",
+    sourceIp: "198.51.100.121",
+    severity: "MEDIUM",
+    action: "BLOCKED",
+  });
+  await new Promise((r) => setTimeout(r, 25));
+  await postEvent({
+    eventType: "auth.login.success",
+    account: "sim.ato@acme.test",
+    sourceIp: "198.51.100.121",
+    severity: "INFO",
+    action: "ALLOWED",
+  });
+  await new Promise((r) => setTimeout(r, 25));
+  await postEvent({
+    eventType: "auth.mfa.changed",
+    account: "sim.ato@acme.test",
+    sourceIp: "198.51.100.121",
+    severity: "HIGH",
+    action: "ALLOWED",
+  });
+  await new Promise((r) => setTimeout(r, 25));
+  await postEvent({
+    eventType: "telemetry.exported",
+    account: "sim.ato@acme.test",
+    sourceIp: "198.51.100.121",
+    severity: "HIGH",
+    action: "ALLOWED",
+  });
+
   console.log("\nExpected Alerts on http://localhost:3000/alerts:");
   console.log("  - [CRITICAL / T1110.001] Brute Force Authentication Burst (sim.bruteforce@acme.test)");
   console.log("  - [HIGH / T1110.003/T1110.004] Credential Stuffing / Password Spraying (198.51.100.77)");
   console.log("  - [HIGH / T1595] Sensitive Path Reconnaissance Detected (198.51.100.88)");
   console.log("  - [HIGH / T1190] Injection Probing Signal (SQLi) (198.51.100.99)");
+  console.log("  - [HIGH / T1595 -> T1190] Recon-then-Exploit Chain (198.51.100.120)");
+  console.log("  - [CRITICAL / T1078] Account Takeover Chain (sim.ato@acme.test)");
   console.log("  - [BASELINE] IP 203.0.113.10 should have 0 alerts.");
   console.log("\nNext: run `npm run simulate:verify` to check detected vs missed alerts.");
 }

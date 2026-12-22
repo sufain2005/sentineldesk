@@ -95,7 +95,13 @@ export type AuditAction =
   | "NOTIFICATION_RETRIED"
   | "HONEYTOKEN_CREATED"
   | "HONEYTOKEN_DELETED"
-  | "IP_LIST_UPDATED";
+  | "IP_LIST_UPDATED"
+  | "RESPONSE_PROPOSED"
+  | "RESPONSE_APPROVED"
+  | "RESPONSE_REJECTED"
+  | "RESPONSE_EXECUTED"
+  | "RESPONSE_EXPIRED"
+  | "RESPONSE_SETTINGS_UPDATED";
 
 export interface AuditRecord {
   id: string;
@@ -103,7 +109,7 @@ export interface AuditRecord {
   userId?: string | null;
   userName?: string | null;
   action: AuditAction;
-  targetType: "ALERT" | "USER" | "EVENT_SOURCE" | "DETECTION_RULE" | "EXPORT" | "ORGANISATION" | "NOTIFICATION" | "HONEYTOKEN" | "IP_LIST";
+  targetType: "ALERT" | "USER" | "EVENT_SOURCE" | "DETECTION_RULE" | "EXPORT" | "ORGANISATION" | "NOTIFICATION" | "HONEYTOKEN" | "IP_LIST" | "RESPONSE_ACTION" | "CORRELATION_RULE";
   targetId: string;
   details?: Record<string, unknown>;
   ipAddress?: string | null;

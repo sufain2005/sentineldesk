@@ -62,3 +62,36 @@ export function createSentinelMiddleware(config?: SentinelClientConfig) {
     }
   };
 }
+
+/**
+ * Next.js middleware guard helper that checks Sentinel Desk GET /api/blocklist
+ * with short-TTL caching and fail-open behavior.
+ */
+export function createNextBlocklistGuard(config?: SentinelClientConfig) {
+  const client = new SentinelClient(config);
+
+  return async function isRequestBlocked(req: MiddlewareRequestLike): Promise<boolean> {
+    try {
+      const ip =
+        req.ip ||
+        req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+        "";
+      if (!ip) return false;
+      const blocked = await client.isBlocked(ip);
+      if (blocked) {
+        void client.sendEvent({
+          type: "http.blocklist.enforced",
+          outcome: "BLOCKED",
+          ip,
+          userAgent: req.headers.get("user-agent") || undefined,
+          path: `${req.nextUrl.pathname}${req.nextUrl.search || ""}`,
+          method: req.method,
+          statusCode: 403,
+        });
+      }
+      return blocked;
+    } catch {
+      return false;
+    }
+  };
+}

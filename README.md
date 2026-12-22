@@ -139,3 +139,24 @@ npm start
 4. **Update External Website (`Rameez Kitchen`) Env Vars:**
    - Set `SENTINEL_URL` to your deployed Sentinel Vercel URL and `SENTINEL_KEY` to a freshly provisioned `snt_ingest_...` key.
 5. **Redeploy** both Sentinel Desk and your website on Vercel.
+
+
+---
+
+## Week 2 (Phase A & Phase B) Routes Inventory
+
+- **Phase A Production & Health APIs:**
+  - `POST /api/events/batch` (up to 100 events per request, Common Event Schema v1 normalizer, partial accept/reject)
+  - `GET /api/cron/maintenance` (Vercel Cron maintenance route protected by `CRON_SECRET`)
+  - `GET / POST /api/auth/bootstrap` (First-admin bootstrap flow with forced TOTP MFA when `NODE_ENV=production`)
+- **Phase B1 Event Search UI & APIs:**
+  - `/search` (Event Search Explorer, saved searches, detail drawer, CSV export)
+  - `GET /api/search` (Parameterized search with cursor pagination), `GET / POST / DELETE /api/search/saved`, `GET /api/search/export`
+- **Phase B2 Correlation Engine UI & APIs:**
+  - `/rules` (Admin Correlation Rule Builder + Dry Run simulator)
+  - `GET / POST / PATCH /api/rules`, `POST /api/rules/dry-run`
+- **Phase B3 SOAR-Lite Response Actions UI & APIs:**
+  - `/responses` (Kill Switch, Dry-Run toggle, webhook config, approval/execution queue)
+  - `GET / POST / PATCH /api/responses`, `GET / PATCH /api/responses/settings`
+
+See **[docs/DEPLOY_VERCEL.md](file:///d:/sentineldesk/docs/DEPLOY_VERCEL.md)** for full Neon/Supabase Vercel deployment instructions.

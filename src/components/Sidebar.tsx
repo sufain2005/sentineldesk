@@ -17,6 +17,9 @@ import {
   Server,
   Target,
   Globe,
+  Search,
+  GitMerge,
+  Zap,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useOrganisation } from "@/components/OrganisationProvider";
@@ -32,6 +35,12 @@ const NAV_ITEMS = [
     name: "Security Events",
     href: "/events",
     icon: Radio,
+    badge: null,
+  },
+  {
+    name: "Event Search",
+    href: "/search",
+    icon: Search,
     badge: null,
   },
   {
@@ -56,6 +65,18 @@ const NAV_ITEMS = [
     name: "Detections & Honeytokens",
     href: "/detections",
     icon: Target,
+    badge: null,
+  },
+  {
+    name: "Correlation Rules",
+    href: "/rules",
+    icon: GitMerge,
+    badge: null,
+  },
+  {
+    name: "Response Actions",
+    href: "/responses",
+    icon: Zap,
     badge: null,
   },
   {

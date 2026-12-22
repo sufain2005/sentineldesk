@@ -330,3 +330,31 @@ sentineldesk/
 6. **Local Simulation Lab (`scripts/simulate/`)**: Localhost-only attack & baseline traffic simulator (`npm run simulate:all`) and detection verifier (`npm run simulate:verify`).
 7. **Advisory AI Triage (`src/lib/ai/triage.ts`, `/api/alerts/[id]/ai-triage`)**: Off by default (`AI_TRIAGE_ENABLED=false`), provider-agnostic (Gemini/Claude), strict `<UNTRUSTED_TELEMETRY_DATA>` delimiting, secret redaction, strict JSON schema validation, labelled `"AI-generated, verify"`.
 8. **Week 1 Tests (`scripts/test-week1-detections.ts`)**: Covers all new detections, boundaries, concurrent dedup, tenant isolation, XSS/CSV sanitization, SDK fail-open, blocklist private-IP rejection, and AI prompt-injection resistance.
+
+
+---
+
+## 🚀 Week 2 Extension (Phase A & Phase B): Serverless Foundation, Event Search, Correlation & SOAR
+
+### Phase A: Production & Vercel Foundation
+1. **Serverless Environment & Postgres Parity (`src/lib/env.ts`, `prisma/schema.prisma`, `scripts/test-postgres.ts`)**:
+   - Strict startup env validation enforcing `DATABASE_URL`, `DIRECT_URL`, `AUTH_SECRET`, `CRON_SECRET`, and `SENTINEL_STORAGE_BACKEND=postgres` in production.
+   - Constant-time secret comparisons, generic production error masking, disabled demo logins in production, and one-time **First-Admin Bootstrap** (`POST /api/auth/bootstrap`) with mandatory TOTP MFA enrollment.
+2. **Serverless Maintenance & Security Hardening (`src/app/api/cron/maintenance/route.ts`, `next.config.mjs`, `src/lib/auth/db-rate-limit.ts`)**:
+   - `CRON_SECRET`-protected idempotent maintenance route handling lazy heartbeat/liveness alerts, notification retries, SOAR expiry cleanup, and event retention batches.
+   - Strict security headers (CSP with `frame-ancestors 'none'`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`) and PostgreSQL `RateLimitBucket`-backed per-IP & per-key rate limiting.
+3. **Batch Ingestion & Enrichment (`POST /api/events/batch`, `src/lib/ingestion/common-event.ts`, `src/lib/enrichment/provider.ts`)**:
+   - Up to 100 events/batch with per-event validation and partial accept/reject status (`HTTP 207`), Common Event Schema v1 normalizer, and fail-open GeoIP/ASN/AbuseIPDB enrichment cached in `IpEnrichmentCache`.
+
+### Phase B1: Event Search
+- **Structured Query Language (`src/lib/search/query-parser.ts`)**: Supports `field:value`, quotes, `AND`/`OR`/`NOT`, numeric comparisons (`>=`, `<`, etc.), strict allowlist field enforcement, AST complexity caps, and SQLi pattern rejection compiled strictly to parameterized Prisma queries.
+- **Tenant-Scoped Search UI & API (`src/app/search/page.tsx`, `/api/search`, `/api/search/saved`, `/api/search/export`)**: Cursor pagination, event detail drawer, per-user saved searches, formula-safe CSV export with `TELEMETRY_EXPORTED` audit logs, and composite Postgres search indexes + RLS (`prisma/migrations/phase_b_week2.sql`).
+
+### Phase B2: Correlation Engine + Rule Builder
+- **Stateful Sequence Engine (`src/lib/detections/correlation.ts`)**: Supports `THRESHOLD`, `DISTINCT_COUNT`, and chronological `SEQUENCE` rules with window/step bounds and built-in rules for Account Takeover Chain (`T1078`), Recon-then-Exploit (`T1595 -> T1190`), and Spray-then-Success (`T1110.003`).
+- **Admin Rule Builder & Dry Run (`src/app/rules/page.tsx`, `/api/rules`, `/api/rules/dry-run`)**: CSRF + Sudo Admin rule builder, enable/disable, per-entity grouping, false-positive tracking on resolution, and historical Dry Run simulation creating zero alerts.
+
+### Phase B3: Response Actions (SOAR-Lite) & SDK Blocklist Enforcement
+- **SOAR Framework (`src/lib/response/actions.ts`, `src/lib/response/webhook.ts`)**: Propose -> Approve -> Execute -> Auto-Expire workflow for `BLOCK_IP`, `REVOKE_SESSIONS`, and `NOTIFY` with global kill switch, dry-run mode, private/loopback/allowlist IP protection, hourly auto-run rate cap, SSRF-validated HTTPS outbound webhooks signed with `HMAC-SHA256` + timestamp, retry queue integration, and hash-chained audit logging.
+- **UI & APIs**: [`src/app/responses/page.tsx`](file:///d:/sentineldesk/src/app/responses/page.tsx), `/api/responses`, `/api/responses/settings`, plus quick-propose actions in Incident Alerts.
+- **Connector SDK Extensions (`sdk/sentinel-client/`)**: Short-TTL fail-open `isBlocked(ip)` helper reading `GET /api/blocklist`, Next.js blocklist guard (`createNextBlocklistGuard`), and Express middleware (`createExpressMiddleware`).
