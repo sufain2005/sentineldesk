@@ -181,15 +181,36 @@ export async function getSystemHealthMetrics(organisationId: string): Promise<Sy
     totalAlerts = await prisma.securityAlert.count({ where: { organisationId } });
     totalAuditRecords = await prisma.auditRecord.count({ where: { organisationId } });
 
-    // 4. Source liveness evaluation
+    // 4. Lazy Source liveness evaluation from DB sources + latest SecurityEvent receivedAt
     const dbSources = await prisma.eventSource.findMany({
       where: { organisationId },
       select: { id: true, name: true, type: true, status: true, lastHeartbeat: true },
     });
 
-    evaluatedSources = dbSources.map((s) => evaluateSourceLiveness(s, now));
+    const latestBySource = await prisma.securityEvent.groupBy({
+      by: ["eventSourceId"],
+      where: { organisationId },
+      _max: { receivedAt: true },
+    });
+    const latestMap = new Map(
+      latestBySource.map((r) => [r.eventSourceId, r._max.receivedAt])
+    );
+
+    evaluatedSources = dbSources.map((s) => {
+      const eventMax = latestMap.get(s.id) || null;
+      const effectiveHeartbeat =
+        s.lastHeartbeat && eventMax
+          ? s.lastHeartbeat > eventMax
+            ? s.lastHeartbeat
+            : eventMax
+          : s.lastHeartbeat || eventMax;
+      return evaluateSourceLiveness(
+        { ...s, lastHeartbeat: effectiveHeartbeat },
+        now
+      );
+    });
   } else {
-    // In-memory fallback mode
+    // In-memory fallback mode with lazy event timestamp reconciliation
     const memEvents = memoryStore.getEvents(organisationId, { limit: 100 });
     lagSamples = memEvents.map((e) => {
       const occ = new Date(e.timestamp).getTime();
@@ -202,7 +223,17 @@ export async function getSystemHealthMetrics(organisationId: string): Promise<Sy
     totalAuditRecords = memoryStore.getAuditRecords(organisationId).length;
 
     const sources = memoryStore.getSources(organisationId);
-    evaluatedSources = sources.map((s) => evaluateSourceLiveness(s, now));
+    evaluatedSources = sources.map((s) => {
+      const matching = memEvents.filter((ev) => ev.eventSource === s.name);
+      const latestEvTs = matching[0] ? new Date(matching[0].timestamp) : null;
+      const effectiveHb =
+        s.lastHeartbeat && latestEvTs
+          ? new Date(s.lastHeartbeat) > latestEvTs
+            ? s.lastHeartbeat
+            : latestEvTs
+          : s.lastHeartbeat || latestEvTs;
+      return evaluateSourceLiveness({ ...s, lastHeartbeat: effectiveHb }, now);
+    });
   }
 
   // If no sources exist yet, provide baseline evaluation from memory store

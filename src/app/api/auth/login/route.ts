@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import { checkLoginRateLimit, recordFailedLogin, resetLoginRateLimit } from "@/lib/auth/rate-limit";
+import { consumeRateLimitBucket, extractClientIp } from "@/lib/auth/db-rate-limit";
+import { safePublicError } from "@/lib/env";
 import { verifyPassword, hashPassword } from "@/lib/auth/password";
 import { createSessionToken, getSessionCookieOptions, SessionPayload } from "@/lib/auth/session";
 import { verifyCsrfProtection } from "@/lib/auth/csrf";
@@ -68,7 +70,24 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 2. Check Login Rate Limiting (5 attempts / 15 mins)
+    // 2. Check Login Rate Limiting (5 attempts / 15 mins per email & IP via DB-backed bucket)
+    const clientIp = extractClientIp(req);
+    const ipLimit = await consumeRateLimitBucket({
+      key: `login:ip:${clientIp}`,
+      limit: 20,
+      windowMs: 15 * 60 * 1000,
+    });
+    if (!ipLimit.allowed) {
+      return NextResponse.json(
+        {
+          error: "TOO_MANY_FAILED_ATTEMPTS",
+          message: "Too many login attempts from this IP. Please try again later.",
+          retryAfterSeconds: ipLimit.resetSeconds,
+        },
+        { status: 429 }
+      );
+    }
+
     const rateCheck = checkLoginRateLimit(email);
     if (!rateCheck.allowed) {
       return NextResponse.json(
@@ -183,7 +202,18 @@ export async function POST(req: NextRequest) {
       return res;
     }
 
-    // 4. In-Memory Demo Account Fallback
+    // 4. In-Memory Demo Account Fallback (DISABLED in production)
+    if (process.env.NODE_ENV === "production") {
+      recordFailedLogin(email);
+      return NextResponse.json(
+        {
+          error: "INVALID_CREDENTIALS",
+          message: "Invalid email or password.",
+        },
+        { status: 401 }
+      );
+    }
+
     const demo = DEMO_ACCOUNTS.find(
       (a) => a.email.toLowerCase() === email.toLowerCase().trim()
     );
@@ -253,6 +283,6 @@ export async function POST(req: NextRequest) {
     return res;
   } catch (error) {
     console.error("Login endpoint error:", error);
-    return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
+    return NextResponse.json({ error: safePublicError(error, "Internal Server Error") }, { status: 500 });
   }
 }

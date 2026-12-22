@@ -21,6 +21,7 @@ export async function POST(req: NextRequest) {
       path: "/",
       maxAge: 0,
       httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
       sameSite: "strict",
     });
 

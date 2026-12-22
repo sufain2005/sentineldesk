@@ -9,6 +9,9 @@ function hashApiKey(rawKey: string): string {
 }
 
 async function main() {
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("Refusing to run demo seed script in NODE_ENV=production.");
+  }
   console.log("🔒 Starting Sentinel Desk Multi-Tenant Database Seed...");
 
   // 1. Create Customer Organisation 1: Acme Corp

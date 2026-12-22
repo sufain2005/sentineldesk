@@ -23,6 +23,11 @@ export interface SecurityEvent {
   location?: string;
   metadata?: Record<string, string | number | boolean>;
   alertId?: string | null;
+  httpMethod?: string;
+  httpPath?: string;
+  httpStatus?: number;
+  geoCountry?: string;
+  asn?: string;
 }
 
 export type AlertStatus = "OPEN" | "INVESTIGATING" | "RESOLVED";

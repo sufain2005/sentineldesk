@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -36,6 +36,86 @@ export default function LoginPage() {
   const [recoveryToken, setRecoveryToken] = useState<string | null>(null);
   const [newPassword, setNewPassword] = useState("");
   const [resetSuccess, setResetSuccess] = useState(false);
+
+  // First-Admin Bootstrap State (shown only when 0 Admins exist and FIRST_ADMIN_BOOTSTRAP_TOKEN is set)
+  const [needsBootstrap, setNeedsBootstrap] = useState(false);
+  const [showBootstrap, setShowBootstrap] = useState(false);
+  const [bootToken, setBootToken] = useState("");
+  const [bootName, setBootName] = useState("");
+  const [bootEmail, setBootEmail] = useState("");
+  const [bootOrg, setBootOrg] = useState("");
+  const [bootPass, setBootPass] = useState("");
+  const [bootEnrollToken, setBootEnrollToken] = useState("");
+  const [bootMfaSecret, setBootMfaSecret] = useState("");
+  const [bootMfaCode, setBootMfaCode] = useState("");
+
+  useEffect(() => {
+    fetch("/api/auth/bootstrap")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.needsBootstrap) setNeedsBootstrap(true);
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleBootstrapStart = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/auth/bootstrap", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-sentinel-csrf": "1" },
+        body: JSON.stringify({
+          action: "start",
+          bootstrapToken: bootToken,
+          name: bootName,
+          email: bootEmail,
+          organisationName: bootOrg,
+          password: bootPass,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.details?.join(" ") || data.message || data.error);
+      } else {
+        setBootEnrollToken(data.enrollmentToken);
+        setBootMfaSecret(data.mfaSecret);
+      }
+    } catch {
+      setError("Bootstrap request failed.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleBootstrapConfirmMfa = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/auth/bootstrap", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-sentinel-csrf": "1" },
+        body: JSON.stringify({
+          action: "confirm_mfa",
+          enrollmentToken: bootEnrollToken,
+          code: bootMfaCode,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.message || data.error);
+      } else {
+        router.push("/");
+        router.refresh();
+      }
+    } catch {
+      setError("MFA enrollment verification failed.");
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -212,7 +292,7 @@ export default function LoginPage() {
         )}
 
         {/* STEP 1: Standard Credentials Form */}
-        {!mfaStep && !showRecovery && (
+        {!mfaStep && !showRecovery && !showBootstrap && (
           <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-sm dark:shadow-xl space-y-5">
             <form onSubmit={handleLogin} className="space-y-4 text-xs">
               <div>
@@ -272,9 +352,116 @@ export default function LoginPage() {
               </button>
             </form>
 
-            <div className="pt-3 border-t border-slate-100 dark:border-slate-800 text-center text-[11px] text-slate-400">
-              Protected by Sentinel Zero-Trust & End-to-End Audit History
+            <div className="pt-3 border-t border-slate-100 dark:border-slate-800 text-center text-[11px] text-slate-400 space-y-1">
+              <p>Protected by Sentinel Zero-Trust & End-to-End Audit History</p>
+              {needsBootstrap && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowBootstrap(true);
+                    setError(null);
+                  }}
+                  className="text-indigo-600 dark:text-indigo-400 font-semibold hover:underline"
+                >
+                  Initial Setup: Bootstrap First Administrator
+                </button>
+              )}
             </div>
+          </div>
+        )}
+
+        {/* OPTIONAL FIRST-ADMIN BOOTSTRAP FLOW (Forced MFA Enrollment) */}
+        {showBootstrap && (
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-sm dark:shadow-xl space-y-4 text-xs">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-indigo-500" />
+              <span>First-Admin Bootstrap &amp; Forced MFA</span>
+            </h3>
+            {!bootEnrollToken ? (
+              <form onSubmit={handleBootstrapStart} className="space-y-3">
+                <input
+                  type="password"
+                  required
+                  value={bootToken}
+                  onChange={(e) => setBootToken(e.target.value)}
+                  placeholder="One-Time Bootstrap Token (from env)"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800"
+                />
+                <input
+                  type="text"
+                  required
+                  value={bootOrg}
+                  onChange={(e) => setBootOrg(e.target.value)}
+                  placeholder="Organisation Name (e.g. Rameez Kitchen)"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800"
+                />
+                <input
+                  type="text"
+                  required
+                  value={bootName}
+                  onChange={(e) => setBootName(e.target.value)}
+                  placeholder="Admin Full Name"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800"
+                />
+                <input
+                  type="email"
+                  required
+                  value={bootEmail}
+                  onChange={(e) => setBootEmail(e.target.value)}
+                  placeholder="Admin Email"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800"
+                />
+                <input
+                  type="password"
+                  required
+                  value={bootPass}
+                  onChange={(e) => setBootPass(e.target.value)}
+                  placeholder="Strong Password (10+ chars, upper/lower/digit/special)"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800"
+                />
+                <div className="flex gap-2 justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setShowBootstrap(false)}
+                    className="px-3.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700"
+                  >
+                    Back
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    className="px-4 py-1.5 rounded-lg bg-indigo-600 text-white font-semibold"
+                  >
+                    Continue to MFA Setup
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <form onSubmit={handleBootstrapConfirmMfa} className="space-y-3">
+                <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800">
+                  <p className="font-semibold mb-1">Enroll Authenticator App (Mandatory):</p>
+                  <code className="font-mono text-xs break-all text-indigo-700 dark:text-indigo-300">
+                    {bootMfaSecret}
+                  </code>
+                </div>
+                <input
+                  type="text"
+                  maxLength={6}
+                  required
+                  value={bootMfaCode}
+                  onChange={(e) => setBootMfaCode(e.target.value)}
+                  placeholder="Enter 6-digit TOTP code to activate"
+                  className="w-full text-center font-mono text-lg tracking-widest py-2 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800"
+                />
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full py-2 rounded-lg bg-emerald-600 text-white font-semibold"
+                >
+                  Verify MFA &amp; Activate Admin
+                </button>
+              </form>
+            )}
           </div>
         )}
 

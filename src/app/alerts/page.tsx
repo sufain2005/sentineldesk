@@ -901,10 +901,15 @@ export default function AlertsPage() {
                 ) : (
                   triageTimeline.map((evt) => (
                     <div key={evt.id} className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs font-mono">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span className="w-2 h-2 rounded-full bg-rose-500" />
                         <span className="font-bold text-slate-800 dark:text-slate-200">{evt.eventType}</span>
                         <span className="text-slate-400">from {evt.sourceIp}</span>
+                        {(evt.geoCountry || evt.asn) && (
+                          <span className="px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 text-[10px] text-slate-700 dark:text-slate-300">
+                            {[evt.geoCountry, evt.asn].filter(Boolean).join(" · ")}
+                          </span>
+                        )}
                       </div>
                       <span className="text-[11px] text-slate-500">{formatRelativeTime(evt.timestamp)}</span>
                     </div>

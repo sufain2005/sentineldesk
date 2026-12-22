@@ -4,6 +4,7 @@ import { prisma, isDatabaseConnected } from "@/lib/prisma";
 import { memoryStore } from "@/lib/detection/memory-store";
 import { getTenantEvents, getTenantAlerts } from "@/lib/tenant/scoped-queries";
 import { recordAuditEvent } from "@/lib/audit/tamper-evident";
+import { enrichIpWithCache } from "@/lib/enrichment/provider";
 
 export type IpListType = "BLOCKLIST" | "ALLOWLIST";
 
@@ -32,6 +33,10 @@ export interface SuspiciousIpSummary {
   }>;
   isBlocklisted: boolean;
   isAllowlisted: boolean;
+  geoCountry?: string | null;
+  asn?: string | null;
+  asOrg?: string | null;
+  reputationScore?: number | null;
 }
 
 const memoryIpLists = new Map<string, IpListRecord[]>();
@@ -325,7 +330,21 @@ export async function getTopSuspiciousIps(
     });
   }
 
-  return summaries.sort((a, b) => b.riskScore - a.riskScore).slice(0, limit);
+  const sorted = summaries.sort((a, b) => b.riskScore - a.riskScore).slice(0, limit);
+
+  await Promise.all(
+    sorted.map(async (item) => {
+      const enriched = await enrichIpWithCache(organisationId, item.ipAddress).catch(() => null);
+      if (enriched) {
+        item.geoCountry = enriched.country ?? null;
+        item.asn = enriched.asn ?? null;
+        item.asOrg = enriched.asOrg ?? null;
+        item.reputationScore = enriched.reputationScore ?? null;
+      }
+    })
+  );
+
+  return sorted;
 }
 
 export function resetIpListsForTesting(): void {

@@ -134,8 +134,29 @@ export async function verifyIngestionToken(
     };
   }
 
-  // Memory fallback lookup
-  const record = memorySources.get(tokenHash);
+  // Memory fallback lookup with constant-time hash comparison
+  let record:
+    | {
+        id: string;
+        organisationId: string;
+        name: string;
+        type: string;
+        keyPrefix: string;
+        status: string;
+        expiresAt?: Date | null;
+      }
+    | undefined;
+  const targetBuf = Buffer.from(tokenHash, "hex");
+  for (const [storedHash, rec] of Array.from(memorySources.entries())) {
+    const storedBuf = Buffer.from(storedHash, "hex");
+    if (
+      storedBuf.length === targetBuf.length &&
+      crypto.timingSafeEqual(storedBuf, targetBuf)
+    ) {
+      record = rec;
+      break;
+    }
+  }
   if (!record || record.status !== "ACTIVE") {
     return null;
   }

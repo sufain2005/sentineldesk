@@ -1,4 +1,5 @@
 import { prisma, isDatabaseConnected } from "@/lib/prisma";
+import { assertProductionEnv } from "@/lib/env";
 
 /**
  * Storage interface for rate limits, dedup locks, and sliding-window counters.
@@ -155,13 +156,21 @@ class PostgresStateStore implements StateStore {
   }
 
   async acquireIdempotencyKey(key: string, ttlMs = 24 * 60 * 60 * 1000): Promise<boolean> {
-    const expiresAt = new Date(Date.now() + ttlMs);
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + ttlMs);
+    await prisma.stateCounter.deleteMany({
+      where: {
+        bucketKey: "idempotency",
+        member: key,
+        expiresAt: { lte: now },
+      },
+    });
     try {
       await prisma.stateCounter.create({
         data: {
           bucketKey: "idempotency",
           member: key,
-          occurredAt: new Date(),
+          occurredAt: now,
           expiresAt,
         },
       });
@@ -180,6 +189,7 @@ export const postgresStateStore = new PostgresStateStore();
  * Defaults to in-memory locally; in production runtime requires DATABASE_URL.
  */
 export async function getStateStore(): Promise<StateStore> {
+  assertProductionEnv();
   if (
     process.env.NODE_ENV === "production" &&
     process.env.NEXT_PHASE !== "phase-production-build" &&

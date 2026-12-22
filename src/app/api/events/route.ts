@@ -10,8 +10,11 @@ import {
 } from "@/lib/auth/permissions";
 import { verifyIngestionToken } from "@/lib/ingestion/credentials";
 import { validateIngestionPayload, MAX_PAYLOAD_BYTES } from "@/lib/ingestion/validation";
+import { normalizeToCommonEvent } from "@/lib/ingestion/common-event";
+import { scheduleEventEnrichment } from "@/lib/enrichment/provider";
 import { sanitizeMetadata } from "@/lib/ingestion/sanitization";
 import { checkSourceIngestionQuota } from "@/lib/ingestion/rate-limit";
+import { consumeRateLimitBucket, extractClientIp } from "@/lib/auth/db-rate-limit";
 import { prisma, isDatabaseConnected } from "@/lib/prisma";
 import { evaluateBruteForceDetection, DETECTION_RULE_ID } from "@/lib/detection/engine";
 import { getRegisteredDetectors, evaluateRegisteredDetectors } from "@/lib/detections/types";
@@ -135,21 +138,37 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 3. Enforce Per-Source Ingestion Rate Quotas (120/min)
+    // 3. Enforce Per-Source & Per-IP Ingestion Rate Quotas (DB-backed in Postgres mode, 120/min per key, 300/min per IP)
+    const clientIp = extractClientIp(req);
+    const [keyBucket, ipBucket] = await Promise.all([
+      consumeRateLimitBucket({
+        key: `ingest:key:${source.organisationId}:${source.id}`,
+        limit: 120,
+        windowMs: 60 * 1000,
+      }),
+      consumeRateLimitBucket({
+        key: `ingest:ip:${clientIp}`,
+        limit: 300,
+        windowMs: 60 * 1000,
+      }),
+    ]);
     const quota = checkSourceIngestionQuota(source.id);
+    const allowed = quota.allowed && keyBucket.allowed && ipBucket.allowed;
+    const remaining = Math.min(quota.remaining, keyBucket.remaining, ipBucket.remaining);
+    const resetSeconds = Math.max(quota.resetSeconds, keyBucket.resetSeconds, ipBucket.resetSeconds);
     const headers = {
       "X-RateLimit-Limit": String(quota.limit),
-      "X-RateLimit-Remaining": String(quota.remaining),
-      "X-RateLimit-Reset": String(quota.resetSeconds),
+      "X-RateLimit-Remaining": String(remaining),
+      "X-RateLimit-Reset": String(resetSeconds),
     };
 
-    if (!quota.allowed) {
+    if (!allowed) {
       recordIngestionFailure(source.organisationId, "429");
       return NextResponse.json(
         {
           error: "SOURCE_QUOTA_EXCEEDED",
-          message: "Event source exceeded rate limit of 120 events/minute. Retry shortly.",
-          retryAfterSeconds: quota.resetSeconds,
+          message: "Event source or IP exceeded ingestion rate limit. Retry shortly.",
+          retryAfterSeconds: resetSeconds,
         },
         { status: 429, headers }
       );
@@ -177,7 +196,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const validation = validateIngestionPayload(rawBody);
+    // Normalize classic, SDK, or v1 Common Event payloads without breaking existing events
+    const normalized = normalizeToCommonEvent(rawBody);
+    const validation = normalized.isValid && normalized.legacy
+      ? { isValid: true, errors: [], data: normalized.legacy }
+      : validateIngestionPayload(rawBody);
     if (!validation.isValid || !validation.data) {
       recordIngestionFailure(source.organisationId, "400");
       return NextResponse.json(
@@ -190,6 +213,7 @@ export async function POST(req: NextRequest) {
     }
 
     const validData = validation.data;
+    const commonEvent = normalized.common;
 
     // 5. Redaction of Secrets and Sensitive Personal Data
     const sanitizedMetadata = validData.metadata
@@ -218,8 +242,16 @@ export async function POST(req: NextRequest) {
             userAgent: validData.userAgent,
             location: validData.location,
             metadata: sanitizedMetadata as any,
+            httpMethod: commonEvent?.http?.method ?? null,
+            httpPath: commonEvent?.http?.path ?? null,
+            httpStatus: commonEvent?.http?.status ?? null,
+            geoCountry: commonEvent?.geo?.country ?? null,
+            asn: commonEvent?.asn ?? null,
           },
         });
+
+        // Post-response non-blocking IP enrichment
+        scheduleEventEnrichment(source.organisationId, createdEvent.id, validData.sourceIp);
 
         // Update source telemetry heartbeat
         updateSourceHeartbeat(source.id, receivedAt);
@@ -361,8 +393,9 @@ export async function POST(req: NextRequest) {
       receivedAt,
     });
 
-    // Update source telemetry heartbeat
+    // Update source telemetry heartbeat & post-response non-blocking enrichment
     updateSourceHeartbeat(source.id, receivedAt);
+    scheduleEventEnrichment(source.organisationId, memEventId, validData.sourceIp);
 
     // Evaluate Brute-Force Alert Detection Engine in-memory (Stage 5)
     let detectionResult = null;

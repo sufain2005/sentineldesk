@@ -34,3 +34,15 @@ void reportToSentinel(req, response);
 
 - **Fail-open:** 1.5s timeout (`AbortController`) with exponential backoff retries; never crashes your app if Sentinel is unreachable.
 - **Server-side only:** Throws if imported in browser code and never logs `SENTINEL_KEY`.
+
+## Batch Ingestion (`sendBatch`)
+
+```ts
+import { SentinelClient } from "@sentineldesk/client";
+
+const client = new SentinelClient();
+await client.sendBatch([
+  { type: "auth.login.failed", outcome: "BLOCKED", ip: "203.0.113.10", userId: "a@example.com" },
+  { type: "http.scan.probe", outcome: "BLOCKED", ip: "203.0.113.10", path: "/.env", statusCode: 404 },
+]);
+```

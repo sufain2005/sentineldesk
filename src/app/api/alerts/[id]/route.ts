@@ -10,6 +10,7 @@ import {
   IncidentAccessDeniedError,
 } from "@/lib/incidents/lifecycle";
 import { verifyServerTenantMembership, TenantAccessDeniedError } from "@/lib/tenant/context";
+import { enrichIpWithCache } from "@/lib/enrichment/provider";
 import { AlertStatus, Severity, ResolutionReason } from "@/types/security";
 
 export const dynamic = "force-dynamic";
@@ -86,16 +87,24 @@ async function handleGET(req: NextRequest, { params }: RouteContext) {
           content: n.content,
           createdAt: n.createdAt.toISOString(),
         })),
-        events: alert.events.map((e) => ({
-          id: e.id,
-          timestamp: e.occurredAt.toISOString(),
-          eventType: e.eventType,
-          eventSource: alert.source,
-          account: e.account,
-          sourceIp: e.sourceIp,
-          severity: e.severity,
-          action: e.action,
-        })),
+        events: await Promise.all(
+          alert.events.map(async (e) => {
+            const enriched = await enrichIpWithCache(orgId, e.sourceIp).catch(() => null);
+            return {
+              id: e.id,
+              timestamp: e.occurredAt.toISOString(),
+              eventType: e.eventType,
+              eventSource: alert.source,
+              account: e.account,
+              sourceIp: e.sourceIp,
+              severity: e.severity,
+              action: e.action,
+              geoCountry: e.geoCountry || enriched?.country || undefined,
+              asn: e.asn || enriched?.asn || undefined,
+              reputationScore: enriched?.reputationScore ?? undefined,
+            };
+          })
+        ),
       };
 
       return NextResponse.json({ success: true, alert: formatted });
@@ -110,7 +119,22 @@ async function handleGET(req: NextRequest, { params }: RouteContext) {
       );
     }
 
-    return NextResponse.json({ success: true, alert: memAlert });
+    const enrichedEvents = await Promise.all(
+      (memAlert.events || []).map(async (ev) => {
+        const enriched = await enrichIpWithCache(orgId, ev.sourceIp).catch(() => null);
+        return {
+          ...ev,
+          geoCountry: ev.geoCountry || enriched?.country || undefined,
+          asn: ev.asn || enriched?.asn || undefined,
+          reputationScore: enriched?.reputationScore ?? undefined,
+        };
+      })
+    );
+
+    return NextResponse.json({
+      success: true,
+      alert: { ...memAlert, events: enrichedEvents },
+    });
   } catch (error) {
     if (error instanceof TenantAccessDeniedError) {
       return NextResponse.json(

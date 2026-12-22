@@ -141,10 +141,84 @@ export class SentinelClient {
     }
   }
 
+  /**
+   * Sends a batch of up to 100 events via POST /api/events/batch.
+   * Uses the same 1.5s timeout and fail-open guarantee; never logs apiKey.
+   */
+  async sendBatch(events: SentinelEventInput[]): Promise<{
+    ok: boolean;
+    status?: number;
+    acceptedCount?: number;
+    rejectedCount?: number;
+  }> {
+    if (!this.baseUrl || !this.apiKey || events.length === 0) {
+      return { ok: false };
+    }
+
+    const slice = events.slice(0, 100);
+    const bodyEvents = slice.map((event) => ({
+      schemaVersion: "1.0",
+      event: { id: randomId(), type: event.type },
+      outcome: event.outcome,
+      source: { ip: event.ip || "127.0.0.1" },
+      user: { id: maskOrHashUserId(event.userId, this.hashUserId) },
+      http: {
+        ...(event.method ? { method: event.method } : {}),
+        ...(event.path ? { path: event.path } : {}),
+        ...(event.statusCode !== undefined ? { status: event.statusCode } : {}),
+      },
+      user_agent: event.userAgent,
+      severity: inferSeverity(event),
+      occurredAt: event.occurredAt
+        ? new Date(event.occurredAt).toISOString()
+        : new Date().toISOString(),
+      meta: event.meta,
+    }));
+
+    for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+
+      try {
+        const res = await fetch(`${this.baseUrl}/api/events/batch`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${this.apiKey}`,
+          },
+          body: JSON.stringify({ events: bodyEvents }),
+          signal: controller.signal,
+        });
+        clearTimeout(timer);
+
+        if (res.ok) {
+          const data = await res.json().catch(() => ({}));
+          return {
+            ok: true,
+            status: res.status,
+            acceptedCount: data.acceptedCount ?? slice.length,
+            rejectedCount: data.rejectedCount ?? 0,
+          };
+        }
+        if (res.status >= 400 && res.status < 500 && res.status !== 429) {
+          return { ok: false, status: res.status };
+        }
+      } catch {
+        clearTimeout(timer);
+      }
+
+      if (attempt < this.maxRetries) {
+        await new Promise((r) => setTimeout(r, 150 * Math.pow(2, attempt)));
+      }
+    }
+
+    return { ok: false };
+  }
+
   async flush(): Promise<void> {
     if (this.queue.length === 0) return;
-    const batch = this.queue.splice(0, this.batchSize);
-    await Promise.allSettled(batch.map((ev) => this.sendEvent(ev)));
+    const batch = this.queue.splice(0, Math.min(100, Math.max(this.batchSize, this.queue.length)));
+    await this.sendBatch(batch);
   }
 }
 

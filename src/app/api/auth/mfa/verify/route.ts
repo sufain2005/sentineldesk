@@ -1,4 +1,5 @@
 import { checkLoginRateLimit, recordFailedLogin } from "@/lib/auth/rate-limit";
+import { enforceAuthIpRateLimit } from "@/lib/auth/db-rate-limit";
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import { jwtVerify } from "jose";
@@ -17,6 +18,11 @@ export async function POST(req: NextRequest) {
     const csrf = verifyCsrfProtection(req);
     if (!csrf.valid) {
       return NextResponse.json({ error: csrf.reason }, { status: 403 });
+    }
+
+    const ipRate = await enforceAuthIpRateLimit(req, "mfa", 15, 15 * 60 * 1000);
+    if (!ipRate.allowed) {
+      return NextResponse.json({ error: "Too many MFA verification attempts." }, { status: 429 });
     }
 
     const body = await req.json();

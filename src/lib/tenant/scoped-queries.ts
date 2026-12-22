@@ -69,6 +69,11 @@ export async function getTenantEvents(
       userAgent: r.userAgent ?? undefined,
       location: r.location ?? undefined,
       metadata: (r.metadata as Record<string, string | number | boolean>) ?? undefined,
+      httpMethod: r.httpMethod ?? undefined,
+      httpPath: r.httpPath ?? undefined,
+      httpStatus: r.httpStatus ?? undefined,
+      geoCountry: r.geoCountry ?? undefined,
+      asn: r.asn ?? undefined,
     }));
 
     return { events: mapped, isLiveDatabase: true };
@@ -180,6 +185,12 @@ export async function getTenantAlerts(
       account: a.account,
       source: a.source,
       detectionRule: a.detectionRule,
+      mitreTechnique: a.mitreTechnique ?? null,
+      mitreTactic: a.mitreTactic ?? null,
+      resolutionReason: (a.resolutionReason as SecurityAlert["resolutionReason"]) ?? null,
+      resolutionNotes: a.resolutionNotes ?? null,
+      resolvedAt: a.resolvedAt ? a.resolvedAt.toISOString() : null,
+      reopenReason: a.reopenReason ?? null,
     }));
 
     return { alerts: mapped, isLiveDatabase: true };

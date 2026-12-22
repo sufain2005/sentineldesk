@@ -6,8 +6,9 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 enum Role {
@@ -168,6 +169,14 @@ model SecurityEvent {
   userAgent      String?
   location       String?
   metadata       Json?        // Sanitized structured attributes (Secrets REDACTED)
+
+  // Phase A: Common Event Schema & Enrichment fields (additive, optional)
+  httpMethod     String?
+  httpPath       String?
+  httpStatus     Int?
+  geoCountry     String?
+  asn            String?
+  enrichmentJson Json?
 
   alertId        String?      // Associated alert if grouped into an incident
 
@@ -389,5 +398,35 @@ model StateCounter {
 
   @@unique([bucketKey, member])
   @@index([bucketKey, occurredAt])
+  @@index([expiresAt])
+}
+
+// -------------------------------------------------------------
+// PHASE A: IP ENRICHMENT CACHE & DB-BACKED RATE LIMIT BUCKETS
+// -------------------------------------------------------------
+
+model IpEnrichmentCache {
+  id              String   @id @default(cuid())
+  organisationId  String
+  ipAddress       String
+  country         String?
+  asn             String?
+  asOrg           String?
+  reputationScore Int?
+  provider        String
+  rawSummary      Json?
+  fetchedAt       DateTime @default(now())
+  expiresAt       DateTime
+
+  @@unique([organisationId, ipAddress])
+  @@index([expiresAt])
+}
+
+model RateLimitBucket {
+  key        String   @id
+  count      Int      @default(1)
+  windowStart DateTime @default(now())
+  expiresAt  DateTime
+
   @@index([expiresAt])
 }

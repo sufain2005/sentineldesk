@@ -21,6 +21,10 @@ interface SuspiciousIp {
   }>;
   isBlocklisted: boolean;
   isAllowlisted: boolean;
+  geoCountry?: string | null;
+  asn?: string | null;
+  asOrg?: string | null;
+  reputationScore?: number | null;
 }
 
 interface IpEntry {
@@ -239,6 +243,11 @@ export default function IpIntelPage() {
 
                   <p className="text-[11px] text-slate-500 font-mono">
                     Events: {item.eventVolume} · Failures: {item.failureCount} · Detections Hit: {item.detectionsHit}
+                    {item.geoCountry ? ` · Country: ${item.geoCountry}` : ""}
+                    {item.asn ? ` · ASN: ${item.asn}` : ""}
+                    {item.reputationScore !== undefined && item.reputationScore !== null
+                      ? ` · Rep: ${item.reputationScore}/100`
+                      : ""}
                   </p>
 
                   {item.contributingAlerts.length > 0 && (

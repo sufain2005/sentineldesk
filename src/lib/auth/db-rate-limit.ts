@@ -1,0 +1,110 @@
+import { NextRequest } from "next/server";
+import { prisma, isDatabaseConnected } from "@/lib/prisma";
+import { inMemoryStateStore } from "@/lib/storage/state-store";
+
+export function extractClientIp(req: NextRequest): string {
+  const fwd = req.headers.get("x-forwarded-for");
+  if (fwd) {
+    const first = fwd.split(",")[0]?.trim();
+    if (first) return first.slice(0, 45);
+  }
+  const realIp = req.headers.get("x-real-ip")?.trim();
+  if (realIp) return realIp.slice(0, 45);
+  return "127.0.0.1";
+}
+
+/**
+ * Serverless-safe rate limiter backed by PostgreSQL RateLimitBucket when DB is connected,
+ * with in-memory sliding-window fallback for local development.
+ */
+export async function consumeRateLimitBucket(params: {
+  key: string;
+  limit: number;
+  windowMs: number;
+  units?: number;
+}): Promise<{
+  allowed: boolean;
+  limit: number;
+  remaining: number;
+  resetSeconds: number;
+}> {
+  const { key, limit, windowMs, units = 1 } = params;
+  const now = new Date();
+  const nowMs = now.getTime();
+  const dbConnected = await isDatabaseConnected();
+
+  if (dbConnected) {
+    return prisma.$transaction(async (tx) => {
+      const existing = await tx.rateLimitBucket.findUnique({ where: { key } });
+
+      if (!existing || existing.expiresAt <= now) {
+        const expiresAt = new Date(nowMs + windowMs);
+        await tx.rateLimitBucket.upsert({
+          where: { key },
+          update: { count: units, windowStart: now, expiresAt },
+          create: { key, count: units, windowStart: now, expiresAt },
+        });
+        return {
+          allowed: units <= limit,
+          limit,
+          remaining: Math.max(0, limit - units),
+          resetSeconds: Math.max(1, Math.ceil(windowMs / 1000)),
+        };
+      }
+
+      const nextCount = existing.count + units;
+      await tx.rateLimitBucket.update({
+        where: { key },
+        data: { count: nextCount },
+      });
+
+      const resetSeconds = Math.max(
+        1,
+        Math.ceil((existing.expiresAt.getTime() - nowMs) / 1000)
+      );
+      return {
+        allowed: nextCount <= limit,
+        limit,
+        remaining: Math.max(0, limit - nextCount),
+        resetSeconds,
+      };
+    });
+  }
+
+  // Local in-memory fallback
+  let lastCount = 0;
+  let resetSeconds = Math.max(1, Math.ceil(windowMs / 1000));
+  for (let i = 0; i < units; i++) {
+    const res = await inMemoryStateStore.recordWindowHit(key, windowMs, nowMs);
+    lastCount = res.count;
+    resetSeconds = res.resetSeconds;
+  }
+
+  return {
+    allowed: lastCount <= limit,
+    limit,
+    remaining: Math.max(0, limit - lastCount),
+    resetSeconds,
+  };
+}
+
+/**
+ * Per-IP rate limiter for /api/auth/* routes.
+ */
+export async function enforceAuthIpRateLimit(
+  req: NextRequest,
+  scope: string,
+  limit = 20,
+  windowMs = 15 * 60 * 1000
+): Promise<{ allowed: boolean; retryAfterSeconds: number }> {
+  const ip = extractClientIp(req);
+  const res = await consumeRateLimitBucket({
+    key: `auth:${scope}:ip:${ip}`,
+    limit,
+    windowMs,
+  });
+  return {
+    allowed: res.allowed,
+    retryAfterSeconds: res.resetSeconds,
+  };
+}

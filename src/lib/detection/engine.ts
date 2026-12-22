@@ -1,10 +1,11 @@
+import crypto from "crypto";
 import { prisma, isDatabaseConnected } from "@/lib/prisma";
 import { withGroupLock } from "./mutex";
 import { memoryStore } from "./memory-store";
 import { DetectionContext, DetectionResult } from "./types";
 import { Severity, AlertStatus } from "@prisma/client";
 import { dispatchAlertNotification } from "@/lib/notifications/dispatcher";
-import { recordAuditEvent } from "@/lib/audit/tamper-evident";
+import { recordAuditEvent, computeAuditRecordHash } from "@/lib/audit/tamper-evident";
 
 export const DETECTION_RULE_ID = "RULE_FAILED_LOGINS_THRESHOLD_5_IN_5MIN";
 export const FAILED_LOGINS_THRESHOLD = 5;
@@ -194,21 +195,46 @@ async function evaluateDatabaseDetection(
       });
     }
 
-    // 5. Create immutable audit record
+    // 5. Create cryptographically sealed tamper-evident audit record
+    const auditId = `aud_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
+    const auditTime = new Date();
+    const auditDetails = {
+      rule: DETECTION_RULE_ID,
+      account,
+      source: sourceName,
+      matchedEventsCount: matchCount,
+      windowMinutes: 5,
+    };
+    const latestAudit = await tx.auditRecord.findFirst({
+      where: { organisationId },
+      orderBy: { createdAt: "desc" },
+      select: { recordHash: true },
+    });
+    const prevHash = latestAudit?.recordHash || "GENESIS";
+    const recHash = computeAuditRecordHash(
+      {
+        id: auditId,
+        organisationId,
+        action: "ALERT_GENERATED",
+        targetType: "ALERT",
+        targetId: newAlert.id,
+        createdAt: auditTime.toISOString(),
+        details: auditDetails,
+      },
+      prevHash
+    );
     await tx.auditRecord.create({
       data: {
+        id: auditId,
         organisationId,
         userId: null, // Automated detection engine
         action: "ALERT_GENERATED",
         targetType: "ALERT",
         targetId: newAlert.id,
-        details: {
-          rule: DETECTION_RULE_ID,
-          account,
-          source: sourceName,
-          matchedEventsCount: matchCount,
-          windowMinutes: 5,
-        },
+        details: auditDetails,
+        createdAt: auditTime,
+        previousHash: prevHash,
+        recordHash: recHash,
       },
     });
 

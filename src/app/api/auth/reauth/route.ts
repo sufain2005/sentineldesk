@@ -6,6 +6,7 @@ import { verifyPassword } from "@/lib/auth/password";
 import { getSessionCookieOptions } from "@/lib/auth/session";
 import { issueSudoSessionToken } from "@/lib/auth/reauth";
 import { verifyCsrfProtection } from "@/lib/auth/csrf";
+import { enforceAuthIpRateLimit } from "@/lib/auth/db-rate-limit";
 import { prisma, isDatabaseConnected } from "@/lib/prisma";
 
 export async function POST(req: NextRequest) {
@@ -13,6 +14,11 @@ export async function POST(req: NextRequest) {
     const csrf = verifyCsrfProtection(req);
     if (!csrf.valid) {
       return NextResponse.json({ error: csrf.reason }, { status: 403 });
+    }
+
+    const ipRate = await enforceAuthIpRateLimit(req, "reauth", 15, 15 * 60 * 1000);
+    if (!ipRate.allowed) {
+      return NextResponse.json({ error: "Too many reauthentication attempts." }, { status: 429 });
     }
 
     const session = await requireSession(req);
@@ -36,8 +42,8 @@ export async function POST(req: NextRequest) {
       if (user?.passwordHash) {
         isPasswordValid = await verifyPassword(password, user.passwordHash);
       }
-    } else {
-      // In-memory demo password verification
+    } else if (process.env.NODE_ENV !== "production") {
+      // In-memory demo password verification (development only)
       if (
         (session.email === "morgan.admin@sentineldesk.internal" && password === "SentinelAdmin2026!") ||
         (session.email === "alex.chen@sentineldesk.internal" && password === "SentinelAnalyst2026!") ||
