@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { prisma, isDatabaseConnected } from "@/lib/prisma";
+import { prisma, isDatabaseConnected, runWithTenant } from "@/lib/prisma";
 import { memoryStore } from "@/lib/detection/memory-store";
 import { recordAuditEvent } from "@/lib/audit/tamper-evident";
 import { detectInjectionSignals } from "./injection-probing";
@@ -383,14 +383,16 @@ export async function updateCorrelationRule(params: {
 
   const dbConnected = await isDatabaseConnected();
   if (dbConnected) {
-    await prisma.correlationRule.update({
-      where: { id: target.id },
-      data: {
-        enabled: nextEnabled,
-        autoRun: nextAutoRun,
-        autoProposeAction: nextAutoAction ?? null,
-        definition: nextDef as any,
-      },
+    await runWithTenant(params.organisationId, async () => {
+      await prisma.correlationRule.update({
+        where: { id: target.id },
+        data: {
+          enabled: nextEnabled,
+          autoRun: nextAutoRun,
+          autoProposeAction: nextAutoAction ?? null,
+          definition: nextDef as any,
+        },
+      });
     });
   } else {
     target.enabled = nextEnabled;
@@ -678,103 +680,143 @@ export const correlationEngineDetector: Detector = {
   severity: "HIGH",
 
   async evaluate(event: DetectorEvent, ctx: DetectorContext): Promise<SecurityAlert | null> {
-    const [rules, allowEntries] = await Promise.all([
-      listCorrelationRules(ctx.organisationId),
-      listIpEntries(ctx.organisationId, "ALLOWLIST"),
-    ]);
+    return runWithTenant(ctx.organisationId, async () => {
+      const [rules, allowEntries] = await Promise.all([
+        listCorrelationRules(ctx.organisationId),
+        listIpEntries(ctx.organisationId, "ALLOWLIST"),
+      ]);
 
-    const allowIps = new Set(allowEntries.map((a) => a.ipAddress.toLowerCase()));
-    if (allowIps.has(event.sourceIp.toLowerCase())) {
-      return null;
-    }
-
-    let lastAlert: SecurityAlert | null = null;
-
-    for (const rule of rules) {
-      if (!rule.enabled) continue;
-      const def = rule.definition;
-
-      if (def.exceptIps?.some((ip) => ip.toLowerCase() === event.sourceIp.toLowerCase())) {
-        continue;
-      }
-      if (def.exceptAccounts?.some((acc) => acc.toLowerCase() === event.account.toLowerCase())) {
-        continue;
+      const allowIps = new Set(allowEntries.map((a) => a.ipAddress.toLowerCase()));
+      if (allowIps.has(event.sourceIp.toLowerCase())) {
+        return null;
       }
 
-      const entityVal = def.groupBy === "sourceIp" ? event.sourceIp : event.account;
-      const windowEnd = event.occurredAt;
-      const windowStart = new Date(windowEnd.getTime() - def.windowSec * 1000);
-
-      const history = await fetchEntityWindowEvents({
-        organisationId: ctx.organisationId,
-        groupBy: def.groupBy,
-        entityValue: entityVal,
-        windowStart,
-        windowEnd,
-      });
-
-      // Ensure current event is represented even if caller invoked detector directly before persistence
-      if (!history.some((h) => h.id === event.id)) {
-        history.push({
-          id: event.id,
+      const activeRules = rules.filter((r) => {
+        if (!r.enabled) return false;
+        const def = r.definition;
+        if (def.exceptIps?.some((ip) => ip.toLowerCase() === event.sourceIp.toLowerCase())) {
+          return false;
+        }
+        if (def.exceptAccounts?.some((acc) => acc.toLowerCase() === event.account.toLowerCase())) {
+          return false;
+        }
+        const evProbe = {
           eventType: event.eventType,
           action: event.action,
-          account: event.account,
-          sourceIp: event.sourceIp,
-          occurredAt: event.occurredAt,
           httpPath: event.path,
           metadata: event.metadata,
-        });
-        history.sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime());
-      }
-
-      const evalRes = evaluateRuleOnEntityEvents(rule, history);
-      if (!evalRes.matched) continue;
-
-      const entityAccount = def.groupBy === "sourceIp" ? `ip:${entityVal}` : entityVal;
-      const { alert, action } = await upsertDetectorAlert({
-        organisationId: ctx.organisationId,
-        eventSourceId: ctx.eventSourceId,
-        sourceName: ctx.sourceName,
-        groupKey: `corr:${rule.id}:${entityVal}`,
-        account: entityAccount,
-        title: `Correlation Triggered: ${rule.name}`,
-        description: `${rule.description} (${evalRes.reason}, entity: ${entityVal}).`,
-        severity: rule.severity,
-        detectionRule: rule.id,
-        mitreTechnique: rule.mitreTechnique || "T1078",
-        mitreTactic: rule.mitreTactic || "Credential Access",
-        eventId: event.id,
-        matchedEventsCount: evalRes.matchedCount,
+        };
+        if (r.ruleType === "SEQUENCE") {
+          const lastStep = def.steps[def.steps.length - 1];
+          return Boolean(lastStep && eventMatchesStep(evProbe, lastStep));
+        }
+        // Only evaluate THRESHOLD/DISTINCT_COUNT rules where current event matches a step
+        return def.steps.some((step) => eventMatchesStep(evProbe, step));
       });
 
-      if (action === "CREATED") {
-        const dbConnected = await isDatabaseConnected();
-        if (dbConnected) {
-          await prisma.correlationRule
-            .update({ where: { id: rule.id }, data: { triggeredCount: { increment: 1 } } })
-            .catch(() => {});
-        } else {
-          rule.triggeredCount += 1;
-        }
-
-        if (rule.autoProposeAction) {
-          await proposeResponseAction({
-            organisationId: ctx.organisationId,
-            actionType: rule.autoProposeAction,
-            target: entityVal,
-            alertId: alert.id,
-            ruleId: rule.id,
-            reason: `Auto-proposed by correlation rule '${rule.name}' (${evalRes.reason})`,
-            autoRun: rule.autoRun,
-          }).catch(() => {});
-        }
+      if (activeRules.length === 0) {
+        return null;
       }
 
-      lastAlert = alert;
-    }
+      // Fetch entity window events at most ONCE per groupBy key (`sourceIp` / `account`)
+      const windowCache = new Map<
+        "sourceIp" | "account",
+        Array<{
+          id: string;
+          eventType: string;
+          action: string;
+          account: string;
+          sourceIp: string;
+          occurredAt: Date;
+          httpPath?: string;
+          metadata?: Record<string, unknown>;
+        }>
+      >();
 
-    return lastAlert;
+      for (const gb of ["sourceIp", "account"] as const) {
+        const groupRules = activeRules.filter((r) => r.definition.groupBy === gb);
+        if (groupRules.length === 0) continue;
+        const maxWinSec = Math.max(...groupRules.map((r) => r.definition.windowSec));
+        const entityVal = gb === "sourceIp" ? event.sourceIp : event.account;
+        const windowEnd = event.occurredAt;
+        const windowStart = new Date(windowEnd.getTime() - maxWinSec * 1000);
+        const history = await fetchEntityWindowEvents({
+          organisationId: ctx.organisationId,
+          groupBy: gb,
+          entityValue: entityVal,
+          windowStart,
+          windowEnd,
+        });
+        if (!history.some((h) => h.id === event.id)) {
+          history.push({
+            id: event.id,
+            eventType: event.eventType,
+            action: event.action,
+            account: event.account,
+            sourceIp: event.sourceIp,
+            occurredAt: event.occurredAt,
+            httpPath: event.path,
+            metadata: event.metadata,
+          });
+          history.sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime());
+        }
+        windowCache.set(gb, history);
+      }
+
+      let lastAlert: SecurityAlert | null = null;
+
+      for (const rule of activeRules) {
+        const def = rule.definition;
+        const entityVal = def.groupBy === "sourceIp" ? event.sourceIp : event.account;
+        const history = windowCache.get(def.groupBy) || [];
+        const evalRes = evaluateRuleOnEntityEvents(rule, history);
+        if (!evalRes.matched) continue;
+
+        const entityAccount = def.groupBy === "sourceIp" ? `ip:${entityVal}` : entityVal;
+        const { alert, action } = await upsertDetectorAlert({
+          organisationId: ctx.organisationId,
+          eventSourceId: ctx.eventSourceId,
+          sourceName: ctx.sourceName,
+          groupKey: `corr:${rule.id}:${entityVal}`,
+          account: entityAccount,
+          title: `Correlation Triggered: ${rule.name}`,
+          description: `${rule.description} (${evalRes.reason}, entity: ${entityVal}).`,
+          severity: rule.severity,
+          detectionRule: rule.id,
+          mitreTechnique: rule.mitreTechnique || "T1078",
+          mitreTactic: rule.mitreTactic || "Credential Access",
+          eventId: event.id,
+          matchedEventsCount: evalRes.matchedCount,
+        });
+
+        if (action === "CREATED") {
+          const dbConnected = await isDatabaseConnected();
+          if (dbConnected) {
+            await prisma.correlationRule
+              .update({ where: { id: rule.id }, data: { triggeredCount: { increment: 1 } } })
+              .catch(() => {});
+          } else {
+            rule.triggeredCount += 1;
+          }
+
+          if (rule.autoProposeAction) {
+            await proposeResponseAction({
+              organisationId: ctx.organisationId,
+              actionType: rule.autoProposeAction,
+              target: entityVal,
+              alertId: alert.id,
+              ruleId: rule.id,
+              reason: `Auto-proposed by correlation rule '${rule.name}' (${evalRes.reason})`,
+              autoRun: rule.autoRun,
+            }).catch(() => {});
+          }
+        }
+
+        lastAlert = alert;
+      }
+
+      return lastAlert;
+    });
   },
 };
 

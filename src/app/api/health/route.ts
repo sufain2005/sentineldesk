@@ -1,6 +1,6 @@
 import { secureRoute } from "@/lib/auth/secure-route";
 import { NextRequest, NextResponse } from "next/server";
-import { verifyServerTenantMembership, TenantAccessDeniedError } from "@/lib/tenant/context";
+import { TenantAccessDeniedError } from "@/lib/tenant/context";
 import { getSystemHealthMetrics } from "@/lib/health/monitoring";
 
 export const dynamic = "force-dynamic";
@@ -17,11 +17,8 @@ async function handleGET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const orgId = searchParams.get("orgId") || "org_acme_corp";
-    const userId = searchParams.get("userId") || "usr_analyst_alex";
 
-    // Server-side tenant verification
-    await verifyServerTenantMembership(userId, orgId);
-
+    // secureRoute already runs requireSession -> verifyServerTenantMembership
     const metrics = await getSystemHealthMetrics(orgId);
 
     return NextResponse.json({

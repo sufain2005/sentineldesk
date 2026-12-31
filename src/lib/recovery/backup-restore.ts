@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { prisma, isDatabaseConnected } from "@/lib/prisma";
+import { prisma, isDatabaseConnected, withTenantTransaction } from "@/lib/prisma";
 import { memoryStore } from "@/lib/detection/memory-store";
 import { canonicalizeJson } from "@/lib/audit/hash";
 import { verifyAuditChain } from "@/lib/audit/tamper-evident";
@@ -194,15 +194,14 @@ export async function restoreTenantBackup(
   const dbConnected = await isDatabaseConnected();
 
   if (dbConnected) {
-    // Database transactional restore
-    await prisma.$transaction(async (tx) => {
-      // Clean existing records for this tenant
+    // Database transactional restore (append-only AuditRecord rows preserved; missing ones backfilled)
+    await withTenantTransaction(orgId, async (tx) => {
+      // Clean existing operational records for this tenant
       await tx.notificationConfig.deleteMany({ where: { organisationId: orgId } });
       await tx.notificationDelivery.deleteMany({ where: { organisationId: orgId } });
       await tx.alertNote.deleteMany({ where: { organisationId: orgId } });
       await tx.securityEvent.deleteMany({ where: { organisationId: orgId } });
       await tx.securityAlert.deleteMany({ where: { organisationId: orgId } });
-      await tx.auditRecord.deleteMany({ where: { organisationId: orgId } });
       await tx.eventSource.deleteMany({ where: { organisationId: orgId } });
 
       // Restore Event Sources
@@ -279,10 +278,10 @@ export async function restoreTenantBackup(
         });
       }
 
-      // Restore Audit Records
-      for (const r of snapshot.data.auditRecords) {
-        await tx.auditRecord.create({
-          data: {
+      // Restore missing Audit Records without violating append-only trigger / REVOKE DELETE
+      if (snapshot.data.auditRecords.length > 0) {
+        await tx.auditRecord.createMany({
+          data: snapshot.data.auditRecords.map((r) => ({
             id: r.id,
             organisationId: orgId,
             userId: r.userId || null,
@@ -294,7 +293,8 @@ export async function restoreTenantBackup(
             previousHash: r.previousHash || null,
             recordHash: r.recordHash || null,
             createdAt: new Date(r.createdAt),
-          },
+          })),
+          skipDuplicates: true,
         });
       }
       if (snapshot.data.notificationConfig) {

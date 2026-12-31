@@ -60,16 +60,15 @@ export async function evaluateRegisteredDetectors(
   event: DetectorEvent,
   ctx: DetectorContext
 ): Promise<SecurityAlert[]> {
-  const triggered: SecurityAlert[] = [];
-  for (const detector of getRegisteredDetectors()) {
-    try {
-      const alert = await detector.evaluate(event, ctx);
-      if (alert) {
-        triggered.push(alert);
+  const results = await Promise.all(
+    getRegisteredDetectors().map(async (detector) => {
+      try {
+        return await detector.evaluate(event, ctx);
+      } catch (err) {
+        console.error(`Detector '${detector.id}' failed:`, err);
+        return null;
       }
-    } catch (err) {
-      console.error(`Detector '${detector.id}' failed:`, err);
-    }
-  }
-  return triggered;
+    })
+  );
+  return results.filter((a): a is SecurityAlert => a !== null);
 }

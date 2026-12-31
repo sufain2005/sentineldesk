@@ -5,7 +5,7 @@ import { normalizeToCommonEvent } from "@/lib/ingestion/common-event";
 import { sanitizeMetadata } from "@/lib/ingestion/sanitization";
 import { checkSourceIngestionQuota } from "@/lib/ingestion/rate-limit";
 import { consumeRateLimitBucket, extractClientIp } from "@/lib/auth/db-rate-limit";
-import { prisma, isDatabaseConnected } from "@/lib/prisma";
+import { prisma, isDatabaseConnected, runWithTenant } from "@/lib/prisma";
 import { memoryStore } from "@/lib/detection/memory-store";
 import { evaluateBruteForceDetection, DETECTION_RULE_ID } from "@/lib/detection/engine";
 import { getRegisteredDetectors } from "@/lib/detections/types";
@@ -50,7 +50,12 @@ export async function POST(req: NextRequest) {
     }
 
     const bearerToken = authHeader.substring(7).trim();
-    const source = await verifyIngestionToken(bearerToken);
+    let source;
+    try {
+      source = await verifyIngestionToken(bearerToken);
+    } catch {
+      return NextResponse.json({ error: "SERVICE_UNAVAILABLE" }, { status: 503 });
+    }
     if (!source) {
       recordIngestionFailure("org_acme_corp", "401");
       return NextResponse.json(
@@ -58,6 +63,8 @@ export async function POST(req: NextRequest) {
         { status: 401 }
       );
     }
+
+    return await runWithTenant(source.organisationId, async () => {
 
     let parsedBody: unknown;
     try {
@@ -262,7 +269,7 @@ export async function POST(req: NextRequest) {
           sourceIp: validData.sourceIp,
           occurredAt: validData.occurredAt,
           eventId: storedEventId,
-        });
+        }).catch(() => {});
       }
 
       for (const detector of otherDetectors) {
@@ -318,6 +325,7 @@ export async function POST(req: NextRequest) {
       },
       { status: accepted.length > 0 ? 201 : 400, headers }
     );
+    });
   } catch (error) {
     return NextResponse.json(
       { error: safePublicError(error, "Batch ingestion error.") },

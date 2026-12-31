@@ -107,38 +107,43 @@ export async function POST(req: NextRequest) {
       let organisationId: string;
 
       if (dbConnected) {
-        const result = await prisma.$transaction(async (tx) => {
-          const existingCount = await tx.membership.count({ where: { role: Role.ADMIN } });
-          if (existingCount > 0) {
-            throw new Error("ADMIN_EXISTS");
-          }
+        const result = await prisma.$transaction(
+          async (tx) => {
+            const existing = await tx.$queryRaw<Array<{ exists: boolean }>>`SELECT sentinel_has_any_admin() AS "exists"`;
+            if (existing[0]?.exists) {
+              throw new Error("ADMIN_EXISTS");
+            }
 
-          const org = await tx.organisation.upsert({
-            where: { slug: cleanOrgSlug },
-            update: {},
-            create: { name: cleanOrgName, slug: cleanOrgSlug },
-          });
+            const org = await tx.organisation.upsert({
+              where: { slug: cleanOrgSlug },
+              update: {},
+              create: { name: cleanOrgName, slug: cleanOrgSlug },
+            });
 
-          const user = await tx.user.create({
-            data: {
-              email: cleanEmail,
-              name: name.trim(),
-              passwordHash,
-              mfaEnabled: false, // Locked until MFA enrollment verification passes
-              mfaSecret,
-            },
-          });
+            await tx.$executeRaw`SELECT set_config('app.current_organisation_id', ${org.id}, true)`;
 
-          await tx.membership.create({
-            data: {
-              userId: user.id,
-              organisationId: org.id,
-              role: Role.ADMIN,
-            },
-          });
+            const user = await tx.user.create({
+              data: {
+                email: cleanEmail,
+                name: name.trim(),
+                passwordHash,
+                mfaEnabled: false, // Locked until MFA enrollment verification passes
+                mfaSecret,
+              },
+            });
 
-          return { userId: user.id, organisationId: org.id };
-        });
+            await tx.membership.create({
+              data: {
+                userId: user.id,
+                organisationId: org.id,
+                role: Role.ADMIN,
+              },
+            });
+
+            return { userId: user.id, organisationId: org.id };
+          },
+          { timeout: 20000, maxWait: 15000 }
+        );
 
         userId = result.userId;
         organisationId = result.organisationId;

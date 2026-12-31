@@ -15,7 +15,7 @@ import { scheduleEventEnrichment } from "@/lib/enrichment/provider";
 import { sanitizeMetadata } from "@/lib/ingestion/sanitization";
 import { checkSourceIngestionQuota } from "@/lib/ingestion/rate-limit";
 import { consumeRateLimitBucket, extractClientIp } from "@/lib/auth/db-rate-limit";
-import { prisma, isDatabaseConnected } from "@/lib/prisma";
+import { prisma, isDatabaseConnected, runWithTenant } from "@/lib/prisma";
 import { evaluateBruteForceDetection, DETECTION_RULE_ID } from "@/lib/detection/engine";
 import { getRegisteredDetectors, evaluateRegisteredDetectors } from "@/lib/detections/types";
 import "@/lib/detections";
@@ -125,7 +125,15 @@ export async function POST(req: NextRequest) {
     }
 
     const bearerToken = authHeader.substring(7).trim();
-    const source = await verifyIngestionToken(bearerToken);
+    let source;
+    try {
+      source = await verifyIngestionToken(bearerToken);
+    } catch {
+      return NextResponse.json(
+        { error: "SERVICE_UNAVAILABLE", message: "Database temporarily unavailable; retry shortly." },
+        { status: 503 }
+      );
+    }
 
     if (!source) {
       recordIngestionFailure("org_acme_corp", "401");
@@ -138,20 +146,47 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    return await runWithTenant(source.organisationId, async () => {
+
     // 3. Enforce Per-Source & Per-IP Ingestion Rate Quotas (DB-backed in Postgres mode, 120/min per key, 300/min per IP)
     const clientIp = extractClientIp(req);
-    const [keyBucket, ipBucket] = await Promise.all([
-      consumeRateLimitBucket({
+    let keyBucket;
+    let ipBucket;
+    try {
+      keyBucket = await consumeRateLimitBucket({
         key: `ingest:key:${source.organisationId}:${source.id}`,
         limit: 120,
         windowMs: 60 * 1000,
-      }),
-      consumeRateLimitBucket({
+      });
+      if (!keyBucket.allowed) {
+        recordIngestionFailure(source.organisationId, "429");
+        return NextResponse.json(
+          {
+            error: "SOURCE_QUOTA_EXCEEDED",
+            message: "Event source exceeded ingestion rate limit. Retry shortly.",
+            retryAfterSeconds: keyBucket.resetSeconds,
+          },
+          {
+            status: 429,
+            headers: {
+              "X-RateLimit-Limit": String(keyBucket.limit),
+              "X-RateLimit-Remaining": "0",
+              "X-RateLimit-Reset": String(keyBucket.resetSeconds),
+            },
+          }
+        );
+      }
+      ipBucket = await consumeRateLimitBucket({
         key: `ingest:ip:${clientIp}`,
         limit: 300,
         windowMs: 60 * 1000,
-      }),
-    ]);
+      });
+    } catch {
+      return NextResponse.json(
+        { error: "SERVICE_UNAVAILABLE", message: "Database temporarily busy; retry shortly." },
+        { status: 503 }
+      );
+    }
     const quota = checkSourceIngestionQuota(source.id);
     const allowed = quota.allowed && keyBucket.allowed && ipBucket.allowed;
     const remaining = Math.min(quota.remaining, keyBucket.remaining, ipBucket.remaining);
@@ -253,16 +288,10 @@ export async function POST(req: NextRequest) {
         // Post-response non-blocking IP enrichment
         scheduleEventEnrichment(source.organisationId, createdEvent.id, validData.sourceIp);
 
-        // Update source telemetry heartbeat
+        // Update in-memory health tracker (DB lastHeartbeat already refreshed via debounced token verification RPC)
         updateSourceHeartbeat(source.id, receivedAt);
-        prisma.eventSource
-          .update({
-            where: { id: source.id },
-            data: { lastHeartbeat: receivedAt },
-          })
-          .catch(() => {});
 
-        // Evaluate Brute-Force Alert Detection Engine (Stage 5)
+        // Evaluate Brute-Force Alert Detection Engine (Stage 5) safely after event commit
         let detectionResult = null;
         if (validData.eventType === "auth.login.failed") {
           detectionResult = await evaluateBruteForceDetection({
@@ -273,6 +302,9 @@ export async function POST(req: NextRequest) {
             sourceIp: validData.sourceIp,
             occurredAt: validData.occurredAt,
             eventId: createdEvent.id,
+          }).catch((e) => {
+            console.error("Detector brute-force error:", e);
+            return null;
           });
         }
 
@@ -282,36 +314,38 @@ export async function POST(req: NextRequest) {
           getStateStore(),
         ]);
         const otherDetectors = getRegisteredDetectors().filter((d) => d.id !== DETECTION_RULE_ID);
-        for (const detector of otherDetectors) {
-          await detector
-            .evaluate(
-              {
-                id: createdEvent.id,
-                organisationId: source.organisationId,
-                eventSourceId: source.id,
-                sourceName: source.name,
-                eventType: validData.eventType,
-                account: validData.account,
-                sourceIp: validData.sourceIp,
-                severity: validData.severity,
-                action: validData.action,
-                occurredAt: validData.occurredAt,
-                userAgent: validData.userAgent,
-                path: typeof sanitizedMetadata?.path === "string" ? sanitizedMetadata.path : undefined,
-                method: typeof sanitizedMetadata?.method === "string" ? sanitizedMetadata.method : undefined,
-                statusCode: typeof sanitizedMetadata?.statusCode === "number" ? sanitizedMetadata.statusCode : undefined,
-                metadata: sanitizedMetadata,
-              },
-              {
-                organisationId: source.organisationId,
-                eventSourceId: source.id,
-                sourceName: source.name,
-                thresholds,
-                stateStore,
-              }
-            )
-            .catch((e) => console.error(`Detector ${detector.id} error:`, e));
-        }
+        await Promise.all(
+          otherDetectors.map((detector) =>
+            detector
+              .evaluate(
+                {
+                  id: createdEvent.id,
+                  organisationId: source.organisationId,
+                  eventSourceId: source.id,
+                  sourceName: source.name,
+                  eventType: validData.eventType,
+                  account: validData.account,
+                  sourceIp: validData.sourceIp,
+                  severity: validData.severity,
+                  action: validData.action,
+                  occurredAt: validData.occurredAt,
+                  userAgent: validData.userAgent,
+                  path: typeof sanitizedMetadata?.path === "string" ? sanitizedMetadata.path : undefined,
+                  method: typeof sanitizedMetadata?.method === "string" ? sanitizedMetadata.method : undefined,
+                  statusCode: typeof sanitizedMetadata?.statusCode === "number" ? sanitizedMetadata.statusCode : undefined,
+                  metadata: sanitizedMetadata,
+                },
+                {
+                  organisationId: source.organisationId,
+                  eventSourceId: source.id,
+                  sourceName: source.name,
+                  thresholds,
+                  stateStore,
+                }
+              )
+              .catch((e) => console.error(`Detector ${detector.id} error:`, e))
+          )
+        );
 
         return NextResponse.json(
           {
@@ -349,6 +383,12 @@ export async function POST(req: NextRequest) {
               receivedAt: receivedAt.toISOString(),
             },
             { status: 200, headers }
+          );
+        }
+        if (err?.code === "P2024" || err?.code === "P1001") {
+          return NextResponse.json(
+            { error: "SERVICE_UNAVAILABLE", message: "Database connection pool busy; retry shortly." },
+            { status: 503, headers }
           );
         }
         throw err;
@@ -472,6 +512,7 @@ export async function POST(req: NextRequest) {
       },
       { status: 201, headers }
     );
+    });
   } catch (error) {
     console.error("Ingestion API error:", error);
     return NextResponse.json(

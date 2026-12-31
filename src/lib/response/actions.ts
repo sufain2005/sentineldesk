@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { prisma, isDatabaseConnected } from "@/lib/prisma";
+import { prisma, isDatabaseConnected, runWithTenant } from "@/lib/prisma";
 import {
   isPrivateOrLoopbackIp,
   listIpEntries,
@@ -255,16 +255,18 @@ async function saveActionUpdate(
   const updated = { ...action, updatedAt: new Date().toISOString() };
 
   if (dbConnected) {
-    await prisma.responseAction.update({
-      where: { id: updated.id },
-      data: {
-        status: updated.status,
-        approvedById: updated.approvedById,
-        expiresAt: updated.expiresAt ? new Date(updated.expiresAt) : null,
-        executedAt: updated.executedAt ? new Date(updated.executedAt) : null,
-        resultSummary: updated.resultSummary,
-        payload: (updated.payload ?? {}) as object,
-      },
+    await runWithTenant(updated.organisationId, async () => {
+      await prisma.responseAction.update({
+        where: { id: updated.id },
+        data: {
+          status: updated.status,
+          approvedById: updated.approvedById,
+          expiresAt: updated.expiresAt ? new Date(updated.expiresAt) : null,
+          executedAt: updated.executedAt ? new Date(updated.executedAt) : null,
+          resultSummary: updated.resultSummary,
+          payload: (updated.payload ?? {}) as object,
+        },
+      });
     });
   } else {
     const list = memoryActions.get(updated.organisationId) || [];
@@ -727,44 +729,52 @@ export async function expireResponseActionsBatch(
   let expiredCount = 0;
 
   if (dbConnected) {
-    const overdue = await prisma.responseAction.findMany({
-      where: {
-        ...(organisationId ? { organisationId } : {}),
-        status: "EXECUTED",
-        expiresAt: { lte: now },
-      },
-      take: 25,
-    });
+    const orgIdsToCheck = organisationId
+      ? [organisationId]
+      : (await prisma.organisation.findMany({ select: { id: true } })).map((o) => o.id);
 
-    for (const row of overdue) {
-      const entryId = (row.payload as Record<string, unknown> | null)?.blocklistEntryId as
-        | string
-        | undefined;
-      if (row.actionType === "BLOCK_IP" && entryId) {
-        await removeIpListEntry({
-          organisationId: row.organisationId,
-          entryId,
-          userId: "system_soar_expiry",
-          userName: "Sentinel SOAR Auto-Expiry",
-        }).catch(() => {});
-      }
-      await prisma.responseAction.update({
-        where: { id: row.id },
-        data: {
-          status: "EXPIRED",
-          resultSummary: `${row.resultSummary || "Executed"} [Expired at ${now.toISOString()}]`,
-        },
+    for (const orgId of orgIdsToCheck) {
+      await runWithTenant(orgId, async () => {
+        const overdue = await prisma.responseAction.findMany({
+          where: {
+            organisationId: orgId,
+            status: "EXECUTED",
+            expiresAt: { lte: now },
+          },
+          take: 25,
+        });
+
+        for (const row of overdue) {
+          const entryId = (row.payload as Record<string, unknown> | null)?.blocklistEntryId as
+            | string
+            | undefined;
+          if (row.actionType === "BLOCK_IP" && entryId) {
+            await removeIpListEntry({
+              organisationId: row.organisationId,
+              entryId,
+              userId: null,
+              userName: "Sentinel SOAR Auto-Expiry",
+            }).catch(() => {});
+          }
+          await prisma.responseAction.update({
+            where: { id: row.id },
+            data: {
+              status: "EXPIRED",
+              resultSummary: `${row.resultSummary || "Executed"} [Expired at ${now.toISOString()}]`,
+            },
+          });
+          await recordAuditEvent({
+            organisationId: row.organisationId,
+            userId: null,
+            userName: "Sentinel SOAR Auto-Expiry",
+            action: "RESPONSE_EXPIRED",
+            targetType: "RESPONSE_ACTION",
+            targetId: row.id,
+            details: { actionType: row.actionType, target: row.target },
+          });
+          expiredCount += 1;
+        }
       });
-      await recordAuditEvent({
-        organisationId: row.organisationId,
-        userId: null,
-        userName: "Sentinel SOAR Auto-Expiry",
-        action: "RESPONSE_EXPIRED",
-        targetType: "RESPONSE_ACTION",
-        targetId: row.id,
-        details: { actionType: row.actionType, target: row.target },
-      });
-      expiredCount += 1;
     }
     return expiredCount;
   }

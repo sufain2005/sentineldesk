@@ -1,4 +1,4 @@
-import { prisma, isDatabaseConnected } from "@/lib/prisma";
+import { prisma, isDatabaseConnected, runWithTenant } from "@/lib/prisma";
 import { isPrivateOrLoopbackIp } from "@/lib/ip/intelligence";
 import { memoryStore } from "@/lib/detection/memory-store";
 
@@ -256,8 +256,11 @@ export async function enrichIpWithCache(
   return data;
 }
 
+const inFlightEnrichment = new Map<string, Promise<EnrichmentData | null>>();
+
 /**
  * Non-blocking post-response enrichment hook. Fails open and never blocks ingestion.
+ * Deduplicates concurrent in-flight lookups for the same tenant + IP.
  */
 export function scheduleEventEnrichment(
   organisationId: string,
@@ -266,13 +269,21 @@ export function scheduleEventEnrichment(
 ): void {
   void (async () => {
     try {
-      const enriched = await enrichIpWithCache(organisationId, ipAddress);
+      const flightKey = `${organisationId}:${ipAddress.trim()}`;
+      let pending = inFlightEnrichment.get(flightKey);
+      if (!pending) {
+        pending = enrichIpWithCache(organisationId, ipAddress).finally(() => {
+          inFlightEnrichment.delete(flightKey);
+        });
+        inFlightEnrichment.set(flightKey, pending);
+      }
+      const enriched = await pending;
       if (!enriched) return;
 
       const dbConnected = await isDatabaseConnected();
       if (dbConnected) {
-        await prisma.securityEvent
-          .update({
+        await runWithTenant(organisationId, () =>
+          prisma.securityEvent.update({
             where: { id: eventId },
             data: {
               geoCountry: enriched.country ?? null,
@@ -280,7 +291,7 @@ export function scheduleEventEnrichment(
               enrichmentJson: enriched as any,
             },
           })
-          .catch(() => {});
+        ).catch(() => {});
       } else {
         const events = memoryStore.getEvents(organisationId, { limit: 200 });
         const target = events.find((e) => e.id === eventId);

@@ -154,44 +154,47 @@ export async function getSystemHealthMetrics(organisationId: string): Promise<Sy
   let evaluatedSources: SourceHealthStatus[] = [];
 
   if (dbConnected) {
-    // 1. Database Ping & Latency Check
-    try {
-      const pingStart = Date.now();
-      await prisma.$queryRaw`SELECT 1`;
-      dbLatencyMs = Date.now() - pingStart;
-      if (dbLatencyMs > 1000) dbStatus = "DEGRADED";
-    } catch {
-      dbStatus = "UNHEALTHY";
-    }
+    const pingPromise = (async () => {
+      try {
+        const pingStart = Date.now();
+        await prisma.$queryRaw`SELECT 1`;
+        dbLatencyMs = Date.now() - pingStart;
+        if (dbLatencyMs > 1000) dbStatus = "DEGRADED";
+      } catch {
+        dbStatus = "UNHEALTHY";
+      }
+    })();
 
-    // 2. Fetch recent events for processing delay
-    const recentEvents = await prisma.securityEvent.findMany({
-      where: { organisationId },
-      orderBy: { receivedAt: "desc" },
-      take: 100,
-      select: { occurredAt: true, receivedAt: true },
-    });
+    const [, recentEvents, eventsCnt, alertsCnt, auditCnt, dbSources, latestBySource] =
+      await Promise.all([
+        pingPromise,
+        prisma.securityEvent.findMany({
+          where: { organisationId },
+          orderBy: { receivedAt: "desc" },
+          take: 100,
+          select: { occurredAt: true, receivedAt: true },
+        }),
+        prisma.securityEvent.count({ where: { organisationId } }),
+        prisma.securityAlert.count({ where: { organisationId } }),
+        prisma.auditRecord.count({ where: { organisationId } }),
+        prisma.eventSource.findMany({
+          where: { organisationId },
+          select: { id: true, name: true, type: true, status: true, lastHeartbeat: true },
+        }),
+        prisma.securityEvent.groupBy({
+          by: ["eventSourceId"],
+          where: { organisationId },
+          _max: { receivedAt: true },
+        }),
+      ]);
 
     lagSamples = recentEvents.map((e) =>
       Math.max(0, new Date(e.receivedAt).getTime() - new Date(e.occurredAt).getTime())
     );
+    totalEvents = eventsCnt;
+    totalAlerts = alertsCnt;
+    totalAuditRecords = auditCnt;
 
-    // 3. Storage counts
-    totalEvents = await prisma.securityEvent.count({ where: { organisationId } });
-    totalAlerts = await prisma.securityAlert.count({ where: { organisationId } });
-    totalAuditRecords = await prisma.auditRecord.count({ where: { organisationId } });
-
-    // 4. Lazy Source liveness evaluation from DB sources + latest SecurityEvent receivedAt
-    const dbSources = await prisma.eventSource.findMany({
-      where: { organisationId },
-      select: { id: true, name: true, type: true, status: true, lastHeartbeat: true },
-    });
-
-    const latestBySource = await prisma.securityEvent.groupBy({
-      by: ["eventSourceId"],
-      where: { organisationId },
-      _max: { receivedAt: true },
-    });
     const latestMap = new Map(
       latestBySource.map((r) => [r.eventSourceId, r._max.receivedAt])
     );

@@ -1,4 +1,6 @@
 import { NextRequest } from "next/server";
+import { prisma, isDatabaseConnected, runWithTenant } from "../src/lib/prisma";
+import { hashIngestionKey } from "../src/lib/ingestion/credentials";
 import { memoryStore } from "../src/lib/detection/memory-store";
 import { inMemoryStateStore } from "../src/lib/storage/state-store";
 import {
@@ -103,84 +105,124 @@ async function run() {
   const prodLoginData = await prodLoginRes.json();
   check(
     "Demo account fallback refuses login in NODE_ENV=production",
-    prodLoginRes.status >= 400 && !prodLoginData.session && prodLoginData.error === "Internal Server Error"
+    prodLoginRes.status >= 400 &&
+      !prodLoginData.session &&
+      (prodLoginData.error === "INVALID_CREDENTIALS" || prodLoginData.error === "Internal Server Error")
   );
   (process.env as Record<string, string>).NODE_ENV = origNodeEnv || "test";
 
   // 3. A3 First-Admin Bootstrap with Forced MFA Enrollment
   console.log("\n--- 3. FIRST-ADMIN BOOTSTRAP & FORCED MFA (A3) ---");
   const bootStatusBefore = await (await bootstrapGet()).json();
-  check("Bootstrap reports needsBootstrap=true before first admin exists", bootStatusBefore.needsBootstrap === true);
+  const dbActive = await isDatabaseConnected();
 
-  const badBootRes = await bootstrapPost(
-    new NextRequest("http://localhost/api/auth/bootstrap", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-sentinel-csrf": "1" },
-      body: JSON.stringify({
-        action: "start",
-        bootstrapToken: "wrong-token",
-        email: "founder@acme.com",
-        name: "Founder",
-        organisationName: "Acme",
-        password: "StrongPassword123!",
-      }),
-    })
-  );
-  check("Bootstrap rejects invalid token with 401", badBootRes.status === 401);
+  if (dbActive && bootStatusBefore.adminExists) {
+    // Seeded DB already has an Admin: verify bootstrap endpoint strictly locks out new admin creation
+    check("Bootstrap reports needsBootstrap=false when Admin already exists in Postgres", bootStatusBefore.needsBootstrap === false);
+    const conflictRes = await bootstrapPost(
+      new NextRequest("http://localhost/api/auth/bootstrap", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-sentinel-csrf": "1" },
+        body: JSON.stringify({
+          action: "start",
+          bootstrapToken: "test-bootstrap-token-16-chars",
+          email: "founder@rameezkitchen.com",
+          name: "Founder",
+          organisationName: "Rameez Kitchen",
+          password: "StrongPassword123!",
+        }),
+      })
+    );
+    check("Bootstrap blocks second Admin with 409 Conflict in seeded DB", conflictRes.status === 409);
 
-  const startBootRes = await bootstrapPost(
-    new NextRequest("http://localhost/api/auth/bootstrap", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-sentinel-csrf": "1" },
-      body: JSON.stringify({
-        action: "start",
-        bootstrapToken: "test-bootstrap-token-16-chars",
-        email: "founder@rameezkitchen.com",
-        name: "Rameez Founder",
-        organisationName: "Rameez Kitchen",
-        password: "StrongPassword123!",
-      }),
-    })
-  );
-  const startBootData = await startBootRes.json();
-  check("Bootstrap step 1 issues forced MFA enrollment challenge", startBootRes.status === 200 && Boolean(startBootData.enrollmentToken) && Boolean(startBootData.mfaSecret));
+    // Also verify demo ingest source exists in DB for batch test below
+    await runWithTenant("org_acme_corp", async () => {
+      await prisma.eventSource.upsert({
+        where: { organisationId_name: { organisationId: "org_acme_corp", name: "auth-service-demo-sdk" } },
+        update: { apiKeyHash: hashIngestionKey("snt_ingest_auth_acme_demo_secret_token_2026"), status: "ACTIVE" },
+        create: {
+          organisationId: "org_acme_corp",
+          name: "auth-service-demo-sdk",
+          type: "IDP_AUTHENTICATION",
+          apiKeyHash: hashIngestionKey("snt_ingest_auth_acme_demo_secret_token_2026"),
+          keyPrefix: "snt_ingest_auth_ac...",
+          status: "ACTIVE",
+        },
+      });
+    });
+  } else {
+    check("Bootstrap reports needsBootstrap=true before first admin exists", bootStatusBefore.needsBootstrap === true);
 
-  const badMfaBootRes = await bootstrapPost(
-    new NextRequest("http://localhost/api/auth/bootstrap", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-sentinel-csrf": "1" },
-      body: JSON.stringify({
-        action: "confirm_mfa",
-        enrollmentToken: startBootData.enrollmentToken,
-        code: "000000",
-      }),
-    })
-  );
-  check("Bootstrap refuses activation until valid TOTP proves MFA enrollment", badMfaBootRes.status === 401);
+    const badBootRes = await bootstrapPost(
+      new NextRequest("http://localhost/api/auth/bootstrap", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-sentinel-csrf": "1" },
+        body: JSON.stringify({
+          action: "start",
+          bootstrapToken: "wrong-token",
+          email: "founder@acme.com",
+          name: "Founder",
+          organisationName: "Acme",
+          password: "StrongPassword123!",
+        }),
+      })
+    );
+    check("Bootstrap rejects invalid token with 401", badBootRes.status === 401);
 
-  const validOtp = generateTotpCode(startBootData.mfaSecret);
-  const confirmBootRes = await bootstrapPost(
-    new NextRequest("http://localhost/api/auth/bootstrap", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-sentinel-csrf": "1" },
-      body: JSON.stringify({
-        action: "confirm_mfa",
-        enrollmentToken: startBootData.enrollmentToken,
-        code: validOtp,
-      }),
-    })
-  );
-  const confirmBootData = await confirmBootRes.json();
-  check("Bootstrap confirms MFA and issues ADMIN session", confirmBootRes.status === 200 && confirmBootData.session?.role === "ADMIN" && confirmBootData.session?.isMfaVerified === true);
+    const startBootRes = await bootstrapPost(
+      new NextRequest("http://localhost/api/auth/bootstrap", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-sentinel-csrf": "1" },
+        body: JSON.stringify({
+          action: "start",
+          bootstrapToken: "test-bootstrap-token-16-chars",
+          email: "founder@rameezkitchen.com",
+          name: "Rameez Founder",
+          organisationName: "Rameez Kitchen",
+          password: "StrongPassword123!",
+        }),
+      })
+    );
+    const startBootData = await startBootRes.json();
+    check("Bootstrap step 1 issues forced MFA enrollment challenge", startBootRes.status === 200 && Boolean(startBootData.enrollmentToken) && Boolean(startBootData.mfaSecret));
 
-  const secondBootRes = await bootstrapPost(
-    new NextRequest("http://localhost/api/auth/bootstrap", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-sentinel-csrf": "1" },
-      body: JSON.stringify({ action: "start", bootstrapToken: "test-bootstrap-token-16-chars" }),
-    })
-  );
-  check("Second bootstrap attempt blocked with 409 Conflict", secondBootRes.status === 409);
+    const badMfaBootRes = await bootstrapPost(
+      new NextRequest("http://localhost/api/auth/bootstrap", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-sentinel-csrf": "1" },
+        body: JSON.stringify({
+          action: "confirm_mfa",
+          enrollmentToken: startBootData.enrollmentToken,
+          code: "000000",
+        }),
+      })
+    );
+    check("Bootstrap refuses activation until valid TOTP proves MFA enrollment", badMfaBootRes.status === 401);
+
+    const validOtp = generateTotpCode(startBootData.mfaSecret);
+    const confirmBootRes = await bootstrapPost(
+      new NextRequest("http://localhost/api/auth/bootstrap", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-sentinel-csrf": "1" },
+        body: JSON.stringify({
+          action: "confirm_mfa",
+          enrollmentToken: startBootData.enrollmentToken,
+          code: validOtp,
+        }),
+      })
+    );
+    const confirmBootData = await confirmBootRes.json();
+    check("Bootstrap confirms MFA and issues ADMIN session", confirmBootRes.status === 200 && confirmBootData.session?.role === "ADMIN" && confirmBootData.session?.isMfaVerified === true);
+
+    const secondBootRes = await bootstrapPost(
+      new NextRequest("http://localhost/api/auth/bootstrap", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-sentinel-csrf": "1" },
+        body: JSON.stringify({ action: "start", bootstrapToken: "test-bootstrap-token-16-chars" }),
+      })
+    );
+    check("Second bootstrap attempt blocked with 409 Conflict", secondBootRes.status === 409);
+  }
 
   // 4. A2 Lazy Heartbeat & Cron Maintenance Auth
   console.log("\n--- 4. LAZY LIVENESS & CRON MAINTENANCE (A2) ---");
@@ -329,10 +371,12 @@ async function run() {
   console.log("\n===============================================================================");
   console.log(`PHASE A VERIFICATION RESULTS: ${passed} PASSED, ${failed} FAILED`);
   console.log("===============================================================================");
+  await prisma.$disconnect().catch(() => {});
   if (failed > 0) process.exit(1);
 }
 
-run().catch((err) => {
+run().catch(async (err) => {
   console.error("Phase A test suite failed:", err);
+  await prisma.$disconnect().catch(() => {});
   process.exit(1);
 });

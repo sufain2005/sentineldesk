@@ -55,31 +55,28 @@ export default function SystemHealthPage() {
     setLoading(true);
     setError(null);
     try {
-      // 1. Fetch Health Metrics
-      const resHealth = await fetch(
-        `/api/health?orgId=${currentOrg.id}&userId=${currentUser.id}`
-      );
-      const dataHealth = await resHealth.json();
+      const [resHealth, resDeliveries, resConfig] = await Promise.all([
+        fetch(`/api/health?orgId=${currentOrg.id}&userId=${currentUser.id}`),
+        fetch(`/api/notifications/deliveries?orgId=${currentOrg.id}&userId=${currentUser.id}`),
+        fetch(`/api/notifications/config?orgId=${currentOrg.id}&userId=${currentUser.id}`),
+      ]);
+
+      const [dataHealth, dataDeliveries, dataConfig] = await Promise.all([
+        resHealth.json(),
+        resDeliveries.json(),
+        resConfig.json(),
+      ]);
+
       if (dataHealth.success) {
         setMetrics(dataHealth.metrics);
       } else {
         setError(dataHealth.message || "Failed to load system health metrics.");
       }
 
-      // 2. Fetch Notification Deliveries
-      const resDeliveries = await fetch(
-        `/api/notifications/deliveries?orgId=${currentOrg.id}&userId=${currentUser.id}`
-      );
-      const dataDeliveries = await resDeliveries.json();
       if (dataDeliveries.success) {
         setDeliveries(dataDeliveries.deliveries);
       }
 
-      // 3. Fetch Notification Config (Admin restricted)
-      const resConfig = await fetch(
-        `/api/notifications/config?orgId=${currentOrg.id}&userId=${currentUser.id}`
-      );
-      const dataConfig = await resConfig.json();
       if (dataConfig.success) {
         setConfig(dataConfig.config);
         setConfigForm({

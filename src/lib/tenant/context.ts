@@ -1,4 +1,7 @@
 import { prisma, isDatabaseConnected } from "@/lib/prisma";
+import { DEMO_ORGANISATIONS, DEMO_ANALYST_USER } from "./constants";
+
+export { DEMO_ORGANISATIONS, DEMO_ANALYST_USER };
 
 export class TenantAccessDeniedError extends Error {
   constructor(message = "Forbidden: User is not an authorized member of this organisation") {
@@ -17,28 +20,6 @@ export interface TenantContext {
   role: "ADMIN" | "ANALYST";
 }
 
-// Demo organisations for prototype / development fallback
-export const DEMO_ORGANISATIONS = [
-  {
-    id: "org_acme_corp",
-    name: "Acme Corp (FinTech)",
-    slug: "acme-corp",
-  },
-  {
-    id: "org_cybershield",
-    name: "CyberShield Logistics",
-    slug: "cybershield",
-  },
-];
-
-// Demo Analyst who belongs ONLY to Acme Corp by default
-export const DEMO_ANALYST_USER = {
-  id: "usr_analyst_alex",
-  name: "Alex Chen",
-  email: "alex.chen@sentineldesk.internal",
-  authorizedOrgIds: ["org_acme_corp"], // Notice: NOT a member of org_cybershield!
-};
-
 /**
  * Server-side tenant verification.
  *
@@ -54,19 +35,19 @@ export async function verifyServerTenantMembership(
   const dbAvailable = await isDatabaseConnected();
 
   if (dbAvailable) {
-    const membership = await prisma.membership.findUnique({
-      where: {
-        userId_organisationId: {
-          userId,
-          organisationId: requestedOrgId,
-        },
-      },
-      include: {
-        user: true,
-        organisation: true,
-      },
-    });
+    const rows = await prisma.$queryRaw<
+      Array<{
+        userId: string;
+        userEmail: string;
+        userName: string;
+        organisationId: string;
+        organisationName: string;
+        organisationSlug: string;
+        role: string;
+      }>
+    >`SELECT * FROM sentinel_verify_membership(${userId}, ${requestedOrgId})`;
 
+    const membership = rows[0];
     if (!membership) {
       throw new TenantAccessDeniedError(
         `Cross-Tenant Access Denied: User '${userId}' is not a verified member of organisation '${requestedOrgId}'.`
@@ -74,12 +55,12 @@ export async function verifyServerTenantMembership(
     }
 
     return {
-      userId: membership.user.id,
-      userEmail: membership.user.email,
-      userName: membership.user.name,
-      organisationId: membership.organisation.id,
-      organisationName: membership.organisation.name,
-      organisationSlug: membership.organisation.slug,
+      userId: membership.userId,
+      userEmail: membership.userEmail,
+      userName: membership.userName,
+      organisationId: membership.organisationId,
+      organisationName: membership.organisationName,
+      organisationSlug: membership.organisationSlug,
       role: membership.role as "ADMIN" | "ANALYST",
     };
   }

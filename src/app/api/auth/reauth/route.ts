@@ -41,6 +41,14 @@ export async function POST(req: NextRequest) {
       });
       if (user?.passwordHash) {
         isPasswordValid = await verifyPassword(password, user.passwordHash);
+      } else if (process.env.NODE_ENV !== "production") {
+        if (
+          (session.email === "morgan.admin@sentineldesk.internal" && password === "SentinelAdmin2026!") ||
+          (session.email === "alex.chen@sentineldesk.internal" && password === "SentinelAnalyst2026!") ||
+          (session.email === "taylor.reed@cybershield.logistics" && password === "CyberShield2026!")
+        ) {
+          isPasswordValid = true;
+        }
       }
     } else if (process.env.NODE_ENV !== "production") {
       // In-memory demo password verification (development only)

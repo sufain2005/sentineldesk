@@ -91,6 +91,28 @@ export function generateIngestionKey(sourceName: string): GeneratedKeyResult {
   };
 }
 
+const HEARTBEAT_DEBOUNCE_MS = 15_000;
+const recentHeartbeatTouchMs = new Map<string, number>();
+
+/**
+ * Coalesces high-frequency heartbeat RPC writes per event source in a single worker instance.
+ * Serverless cold starts always start with an empty map and write immediately on first request.
+ */
+function touchSourceHeartbeatDebounced(sourceId: string, now: Date): void {
+  const nowMs = now.getTime();
+  const lastTouch = recentHeartbeatTouchMs.get(sourceId);
+  if (lastTouch !== undefined && nowMs - lastTouch < HEARTBEAT_DEBOUNCE_MS) {
+    return;
+  }
+  if (recentHeartbeatTouchMs.size > 2000) {
+    recentHeartbeatTouchMs.clear();
+  }
+  recentHeartbeatTouchMs.set(sourceId, nowMs);
+  prisma
+    .$executeRaw`SELECT sentinel_touch_event_source_heartbeat(${sourceId}, ${now})`
+    .catch(() => {});
+}
+
 /**
  * Validates an incoming Bearer token from an event source.
  * Derives source and organisation identity directly from the verified credential.
@@ -106,25 +128,28 @@ export async function verifyIngestionToken(
   const dbConnected = await isDatabaseConnected();
 
   if (dbConnected) {
-    const source = await prisma.eventSource.findUnique({
-      where: { apiKeyHash: tokenHash },
-    });
+    const rows = await prisma.$queryRaw<
+      Array<{
+        id: string;
+        name: string;
+        type: string;
+        organisationId: string;
+        status: string;
+        expiresAt: Date | null;
+      }>
+    >`SELECT "id", "name", "type", "organisationId", "status", "expiresAt" FROM sentinel_lookup_active_source_by_hash(${tokenHash})`;
 
+    const source = rows[0];
     if (!source || source.status !== "ACTIVE") {
       return null;
     }
 
-    if (source.expiresAt && source.expiresAt < new Date()) {
+    if (source.expiresAt && new Date(source.expiresAt) < new Date()) {
       return null;
     }
 
-    // Update heartbeat asynchronously
-    prisma.eventSource
-      .update({
-        where: { id: source.id },
-        data: { lastHeartbeat: new Date() },
-      })
-      .catch(() => {});
+    // Update heartbeat asynchronously (debounced per source to prevent connection pool starvation under bursts)
+    touchSourceHeartbeatDebounced(source.id, new Date());
 
     return {
       id: source.id,

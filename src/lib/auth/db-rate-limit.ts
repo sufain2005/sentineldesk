@@ -34,41 +34,40 @@ export async function consumeRateLimitBucket(params: {
   const dbConnected = await isDatabaseConnected();
 
   if (dbConnected) {
-    return prisma.$transaction(async (tx) => {
-      const existing = await tx.rateLimitBucket.findUnique({ where: { key } });
+    const expiresAt = new Date(nowMs + windowMs);
+    const rows = await prisma.$queryRaw<Array<{ count: number; expiresAt: Date }>>`
+      INSERT INTO "RateLimitBucket" ("key", "count", "windowStart", "expiresAt")
+      VALUES (${key}, ${units}, ${now}, ${expiresAt})
+      ON CONFLICT ("key") DO UPDATE SET
+        "count" = CASE
+          WHEN "RateLimitBucket"."expiresAt" <= ${now} THEN ${units}
+          ELSE "RateLimitBucket"."count" + ${units}
+        END,
+        "windowStart" = CASE
+          WHEN "RateLimitBucket"."expiresAt" <= ${now} THEN ${now}
+          ELSE "RateLimitBucket"."windowStart"
+        END,
+        "expiresAt" = CASE
+          WHEN "RateLimitBucket"."expiresAt" <= ${now} THEN ${expiresAt}
+          ELSE "RateLimitBucket"."expiresAt"
+        END
+      RETURNING "count", "expiresAt"
+    `;
 
-      if (!existing || existing.expiresAt <= now) {
-        const expiresAt = new Date(nowMs + windowMs);
-        await tx.rateLimitBucket.upsert({
-          where: { key },
-          update: { count: units, windowStart: now, expiresAt },
-          create: { key, count: units, windowStart: now, expiresAt },
-        });
-        return {
-          allowed: units <= limit,
-          limit,
-          remaining: Math.max(0, limit - units),
-          resetSeconds: Math.max(1, Math.ceil(windowMs / 1000)),
-        };
-      }
+    const row = rows[0];
+    const nextCount = Number(row?.count ?? units);
+    const rowExpiry = row?.expiresAt ? new Date(row.expiresAt) : expiresAt;
+    const resetSeconds = Math.max(
+      1,
+      Math.ceil((rowExpiry.getTime() - nowMs) / 1000)
+    );
 
-      const nextCount = existing.count + units;
-      await tx.rateLimitBucket.update({
-        where: { key },
-        data: { count: nextCount },
-      });
-
-      const resetSeconds = Math.max(
-        1,
-        Math.ceil((existing.expiresAt.getTime() - nowMs) / 1000)
-      );
-      return {
-        allowed: nextCount <= limit,
-        limit,
-        remaining: Math.max(0, limit - nextCount),
-        resetSeconds,
-      };
-    });
+    return {
+      allowed: nextCount <= limit,
+      limit,
+      remaining: Math.max(0, limit - nextCount),
+      resetSeconds,
+    };
   }
 
   // Local in-memory fallback

@@ -205,7 +205,7 @@ export async function addIpListEntry(params: {
 export async function removeIpListEntry(params: {
   organisationId: string;
   entryId: string;
-  userId: string;
+  userId?: string | null;
   userName: string;
 }): Promise<boolean> {
   const dbConnected = await isDatabaseConnected();
@@ -226,7 +226,7 @@ export async function removeIpListEntry(params: {
   if (removed) {
     await recordAuditEvent({
       organisationId: params.organisationId,
-      userId: params.userId,
+      userId: params.userId ?? null,
       userName: params.userName,
       action: "IP_LIST_UPDATED",
       targetType: "IP_LIST",

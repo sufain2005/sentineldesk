@@ -1,4 +1,6 @@
 import assert from "assert";
+import { prisma, isDatabaseConnected, runWithTenant } from "../src/lib/prisma";
+import { getTenantAlerts } from "../src/lib/tenant/scoped-queries";
 import { memoryStore } from "../src/lib/detection/memory-store";
 import { inMemoryStateStore } from "../src/lib/storage/state-store";
 import {
@@ -53,6 +55,37 @@ async function run() {
   resetTenantDetectionConfigsForTesting();
   resetHoneytokensForTesting();
   resetIpListsForTesting();
+
+  if (await isDatabaseConnected()) {
+    await prisma.stateCounter.deleteMany({
+      where: {
+        OR: [
+          { bucketKey: { startsWith: "credstuff:org_acme_corp:198.51.100.200" } },
+          { bucketKey: { startsWith: "scanner:org_acme_corp:198.51.100.201" } },
+        ],
+      },
+    });
+    await runWithTenant("org_acme_corp", async () => {
+      await prisma.securityAlert.deleteMany({
+        where: {
+          organisationId: "org_acme_corp",
+          account: {
+            in: [
+              "ip:198.51.100.200",
+              "ip:198.51.100.201",
+              "ip:198.51.100.202",
+              "ip:198.51.100.203",
+              "ip:198.51.100.204",
+              "ip:198.51.100.205",
+            ],
+          },
+        },
+      });
+      await prisma.ipListEntry.deleteMany({
+        where: { organisationId: "org_acme_corp", ipAddress: "203.0.113.88" },
+      });
+    });
+  }
 
   // 1. Detector Registry & MITRE Tags
   console.log("--- 1. DETECTOR FRAMEWORK & MITRE TAGS ---");
@@ -244,9 +277,13 @@ async function run() {
       })
     )
   );
-  const matchingInjAlerts = memoryStore
-    .getAlerts("org_acme_corp")
-    .filter((a) => a.detectionRule === "RULE_INJECTION_PROBING_SIGNAL" && a.account === `ip:${burstIp}`);
+  const { alerts: acmeAlerts } = await getTenantAlerts("org_acme_corp");
+  const matchingInjAlerts = acmeAlerts.filter(
+    (a) =>
+      a.detectionRule === "RULE_INJECTION_PROBING_SIGNAL" &&
+      a.account === `ip:${burstIp}` &&
+      (a.status === "OPEN" || a.status === "INVESTIGATING")
+  );
   check("10 concurrent injection probes produce exactly 1 open alert", matchingInjAlerts.length === 1);
 
   // 7. Untrusted Log XSS & CSV Formula Sanitization
@@ -387,10 +424,12 @@ async function run() {
   console.log("\n===============================================================================");
   console.log(`WEEK 1 VERIFICATION RESULTS: ${passed} PASSED, ${failed} FAILED`);
   console.log("===============================================================================");
+  await prisma.$disconnect().catch(() => {});
   if (failed > 0) process.exit(1);
 }
 
-run().catch((err) => {
+run().catch(async (err) => {
   console.error("Test suite fatal error:", err);
+  await prisma.$disconnect().catch(() => {});
   process.exit(1);
 });

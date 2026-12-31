@@ -1,4 +1,4 @@
-import { prisma, isDatabaseConnected } from "@/lib/prisma";
+import { prisma, isDatabaseConnected, runWithTenant } from "@/lib/prisma";
 import { memoryStore } from "@/lib/detection/memory-store";
 import { recordAuditEvent } from "@/lib/audit/tamper-evident";
 import { recordRuleFalsePositive } from "@/lib/detections/correlation";
@@ -148,11 +148,13 @@ export async function transitionIncidentStatus(
       auditDetails.reopenReason = reopenReason;
     }
 
-    const updated = await prisma.securityAlert.update({
-      where: { id: alert.id },
-      data: updateData,
-      include: { assignedTo: true },
-    });
+    const updated = await runWithTenant(organisationId, () =>
+      prisma.securityAlert.update({
+        where: { id: alert.id },
+        data: updateData,
+        include: { assignedTo: true },
+      })
+    );
 
     if (newStatus === "RESOLVED" && resolutionReason === "FALSE_POSITIVE") {
       await recordRuleFalsePositive(organisationId, alert.detectionRule);
@@ -289,14 +291,16 @@ export async function assignIncidentAlert(
 
     const previousAssignee = alert.assignedTo?.name || null;
 
-    const updated = await prisma.securityAlert.update({
-      where: { id: alert.id },
-      data: {
-        assignedToId: assigneeId,
-        updatedAt: new Date(),
-      },
-      include: { assignedTo: true },
-    });
+    const updated = await runWithTenant(organisationId, () =>
+      prisma.securityAlert.update({
+        where: { id: alert.id },
+        data: {
+          assignedToId: assigneeId,
+          updatedAt: new Date(),
+        },
+        include: { assignedTo: true },
+      })
+    );
 
     await recordAuditEvent({
       organisationId,
@@ -368,14 +372,16 @@ export async function updateIncidentPriority(
 
     const previousSeverity = alert.severity;
 
-    const updated = await prisma.securityAlert.update({
-      where: { id: alert.id },
-      data: {
-        severity: newSeverity,
-        updatedAt: new Date(),
-      },
-      include: { assignedTo: true },
-    });
+    const updated = await runWithTenant(organisationId, () =>
+      prisma.securityAlert.update({
+        where: { id: alert.id },
+        data: {
+          severity: newSeverity,
+          updatedAt: new Date(),
+        },
+        include: { assignedTo: true },
+      })
+    );
 
     await recordAuditEvent({
       organisationId,

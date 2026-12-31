@@ -1,0 +1,443 @@
+SENTINEL DESK NEON TEST RUN (2026-12-30T10:19:35.093Z)
+
+================================================================================
+COMMAND: npm run test:postgres
+STARTED: 2026-12-30T10:19:35.095Z
+================================================================================
+
+> sentineldesk@0.1.0 test:postgres
+> tsx scripts/test-postgres.ts
+
+===============================================================================
+SENTINEL DESK — POSTGRESQL STATE STORE & PARITY TEST RUNNER
+===============================================================================
+✓ Connected to PostgreSQL StateStore backend
+✓ PostgresStateStore.recordWindowHit matches in-memory window semantics
+✓ PostgresStateStore.recordDistinctWindowHit matches in-memory distinct semantics
+✓ PostgresStateStore.acquireIdempotencyKey matches in-memory deduplication
+
+Running Stage 8 & Week 1 suites with SENTINEL_STORAGE_BACKEND=postgres...
+===============================================================================
+SENTINEL DESK — WEEK 1 DETECTION, SDK, IP INTEL & AI TRIAGE TEST SUITE
+===============================================================================
+
+--- 1. DETECTOR FRAMEWORK & MITRE TAGS ---
+  PASS: All 5 detectors registered
+  PASS: Brute-force detector registered with MITRE T1110.001
+
+--- 2. CREDENTIAL STUFFING BOUNDARIES ---
+  PASS: 9 distinct failing users from same IP below threshold (no alert)
+  PASS: 10th distinct user triggers Credential Stuffing alert
+  PASS: Credential Stuffing alert includes MITRE T1110.003/T1110.004
+
+--- 3. SCANNER RECON & PER-TENANT THRESHOLDS ---
+  PASS: Tenant threshold updated to 4
+  PASS: 3x 404 responses below custom threshold 4 (no alert)
+  PASS: 4th 404 triggers Scanner burst alert
+  PASS: Sensitive path /.env triggers T1595 alert immediately
+
+--- 4. INJECTION PROBING SIGNALS ---
+  PASS: SQLi payload triggers T1190 signal alert
+
+--- 5. HONEYTOKENS & TENANT ISOLATION ---
+  PASS: Honeytoken API key generated
+  PASS: Tenant isolation: Tenant B event does not trigger Tenant A honeytoken
+  PASS: Honeytoken touch in owning tenant triggers CRITICAL alert
+
+--- 6. CONCURRENT BURST DEDUPLICATION ---
+  PASS: 10 concurrent injection probes produce exactly 1 open alert
+
+--- 7. XSS & CSV SANITIZATION ---
+  PASS: Script tags escaped in UI display
+  PASS: CSV formula injection neutralized with leading quote
+
+--- 8. SDK FAIL-OPEN BEHAVIOR ---
+  PASS: SDK fails open (returns ok: false without throwing) when server is down
+
+--- 9. BLOCKLIST PRIVATE RANGE & ALLOWLIST GUARDS ---
+  PASS: Detects 127.0.0.1 as private/loopback
+  PASS: Detects 10.0.0.5 as private
+  PASS: Detects 192.168.1.1 as private
+  PASS: Detects ::1 as loopback
+  PASS: Blocklist refuses private/loopback IP
+  PASS: Blocklist refuses allowlisted IP
+
+--- 10. AI TRIAGE PROMPT-INJECTION DEFENSE ---
+  PASS: AI Triage is OFF by default
+  PASS: Prompt isolates untrusted User-Agent inside delimited block and strips tag breakout
+  PASS: AI output schema forces advisoryOnly=true and label='AI-generated, verify'
+  PASS: Extra status-change fields stripped from AI output
+
+--- 11. SIMULATION LOCALHOST GUARD ---
+  PASS: Simulation refuses non-localhost target
+
+===============================================================================
+WEEK 1 VERIFICATION RESULTS: 28 PASSED, 0 FAILED
+===============================================================================
+===============================================================================
+SENTINEL DESK — STAGE 8 COMPLETE SECURITY VERIFICATION SUITE
+Comprehensive 8-Domain Security & Resilience Verification
+===============================================================================
+
+--- 1. ORGANISATION ISOLATION (Company A vs Company B) ---
+  ✓ Analyst Alex authenticated and verified for Acme Corp
+  ✓ Company A user strictly blocked from reading Company B records (TenantAccessDeniedError)
+  ✓ Acme Corp telemetry query returns 0 CyberShield events (Cross-tenant leak = 0)
+  ✓ Acme Corp cannot fetch or mutate CyberShield alert 'ALT-CS-001' (Returns undefined)
+
+--- 2. PERMISSIONS & ROLE BOUNDARIES (Analyst vs Admin) ---
+  ✓ User Alex Chen is verified with ANALYST role
+  ✓ User Morgan Vance is verified with ADMIN role
+  ✓ Analyst role strictly prohibited from modifying alert notification configuration
+  ✓ Admin role successfully authorized to update notification configuration
+  ✓ Privileged admin action sealed in append-only audit trail
+
+--- 3. CREDENTIALS & INGESTION KEYS ---
+  ✓ Generated write-only token has prefix 'snt_ingest_'
+  ✓ Key stored strictly as 64-character SHA-256 hash
+  ✓ Valid active token successfully resolves to event source
+  ✓ Source identity derived directly from token
+  ✓ Revoked ingestion token is strictly rejected (returns null / 401)
+  ✓ Ingestion key is not a JWT session cookie
+  ✓ Ingestion key does not represent a user identity and cannot authenticate user APIs
+
+--- 4. DETECTION ENGINE BOUNDARY & CONCURRENCY TESTS ---
+  ✓ Attempt 1/4: Below threshold (5). No alert generated.
+  ✓ Attempt 2/4: Below threshold (5). No alert generated.
+  ✓ Attempt 3/4: Below threshold (5). No alert generated.
+  ✓ Attempt 4/4: Below threshold (5). No alert generated.
+  ✓ 5th attempt crosses threshold: thresholdCrossed = true
+  ✓ 5th attempt triggers action = CREATED
+  ✓ Generated alert has severity = CRITICAL
+  ✓ Boundary check: Event occurred at 5m01s ago is strictly EXCLUDED from sliding window
+  ✓ Late event handling: Ingestion correctly uses occurredAt timestamp for sliding window evaluation
+  ✓ Concurrency serialization: Exactly ONE alert created across 10 simultaneous requests
+  ✓ Zero duplicate alerts in store: Single open alert per matching group preserved
+
+--- 5. RELIABILITY, DEDUPLICATION & RETRY FLOW ---
+  ✓ Idempotency engine recognizes duplicate submission (sourceId + eventId)
+  ✓ Transient delivery failure recorded as RETRYING
+  ✗ FAIL: Retry upon recovery succeeds: status = DELIVERED
+  ✓ Delivery record updated in-place without spawning duplicate delivery rows
+
+--- 6. UNTRUSTED LOGS & INJECTION DEFENSE ---
+  ✓ Identifies active <script> tag as malicious
+  ✓ HTML entity encoding safely neutralizes script tags
+  ✓ Safe display contains 0 executable tags
+  ✓ Identifies <img onerror=...> as malicious
+  ✓ Image error handler tags neutralized into &lt;img...
+  ✓ Detects dangerous 'javascript:' scheme in log text
+  ✓ CSV Formula Injection neutralized by prepending single quote ('=cmd...)
+
+--- 7. RESOURCE LIMITS & INGESTION FLOOD DEFENSE ---
+  ✓ Payload size cap is strictly 64 KB (65,536 bytes)
+  ✓ Oversized payload size is 70146 bytes (> 64 KB cap)
+  ✓ Malformed schema rejected with validation errors
+  ✓ Validation identified missing required fields
+  ✓ Source ingestion rate limit is calibrated to 120 events/min
+  ✓ Baseline request within quota is allowed
+
+--- 8. DISASTER RECOVERY & BACKUP RESTORATION ---
+  ✓ Backup created with version = 1
+  ✓ Backup strictly scoped to organisationId
+  ✓ Backup sealed with 64-character SHA-256 checksum
+  ✓ Backup includes security events
+  ✓ Backup includes audit records
+  ✓ Unmodified backup snapshot passes integrity verification
+  ✓ Tampered backup snapshot fails checksum verification (Checksum mismatch)
+  Simulating total database disaster / tenant wipe...
+  ✓ Disaster simulated: Tenant events wiped to 0
+  ✓ Disaster simulated: Tenant alerts wiped to 0
+  ✓ Append-only AuditRecord preserved in Postgres (trigger active)
+  Executing backup restore engine...
+  ✓ Backup restoration reported success = true
+  ✓ All 1 events restored completely
+  ✓ All 3 audit records restored completely
+  ✓ Cryptographic hash chain verified 100% intact after disaster recovery restore
+  ✓ Live post-restore audit chain verified: 3 sequential records mathematically intact
+
+===============================================================================
+STAGE 8 VERIFICATION RESULTS: 58 PASSED, 1 FAILED
+===============================================================================
+Postgres test runner failed: Error: Command failed: npx tsx scripts/test-stage8-security-verification.ts
+    at genericNodeError (node:internal/errors:986:15)
+    at wrappedFn (node:internal/errors:540:14)
+    at checkExecSyncError (node:child_process:942:11)
+    at execSync (node:child_process:1014:15)
+    at main (D:\sentineldesk\scripts\test-postgres.ts:73:3) {
+  status: 1,
+  signal: null,
+  output: [ null, null, null ],
+  pid: 3240,
+  stdout: null,
+  stderr: null
+}
+
+[EXIT CODE: 1 | TIMED_OUT: false | DURATION: 323281ms]
+
+================================================================================
+COMMAND: npm run test:week1
+STARTED: 2026-12-30T10:24:58.379Z
+================================================================================
+
+> sentineldesk@0.1.0 test:week1
+> tsx scripts/test-week1-detections.ts
+
+===============================================================================
+SENTINEL DESK — WEEK 1 DETECTION, SDK, IP INTEL & AI TRIAGE TEST SUITE
+===============================================================================
+
+--- 1. DETECTOR FRAMEWORK & MITRE TAGS ---
+  PASS: All 5 detectors registered
+  PASS: Brute-force detector registered with MITRE T1110.001
+
+--- 2. CREDENTIAL STUFFING BOUNDARIES ---
+  PASS: 9 distinct failing users from same IP below threshold (no alert)
+  PASS: 10th distinct user triggers Credential Stuffing alert
+  PASS: Credential Stuffing alert includes MITRE T1110.003/T1110.004
+
+--- 3. SCANNER RECON & PER-TENANT THRESHOLDS ---
+  PASS: Tenant threshold updated to 4
+  PASS: 3x 404 responses below custom threshold 4 (no alert)
+  PASS: 4th 404 triggers Scanner burst alert
+  PASS: Sensitive path /.env triggers T1595 alert immediately
+
+--- 4. INJECTION PROBING SIGNALS ---
+  PASS: SQLi payload triggers T1190 signal alert
+
+--- 5. HONEYTOKENS & TENANT ISOLATION ---
+  PASS: Honeytoken API key generated
+  PASS: Tenant isolation: Tenant B event does not trigger Tenant A honeytoken
+  PASS: Honeytoken touch in owning tenant triggers CRITICAL alert
+
+--- 6. CONCURRENT BURST DEDUPLICATION ---
+  PASS: 10 concurrent injection probes produce exactly 1 open alert
+
+--- 7. XSS & CSV SANITIZATION ---
+  PASS: Script tags escaped in UI display
+  PASS: CSV formula injection neutralized with leading quote
+
+--- 8. SDK FAIL-OPEN BEHAVIOR ---
+  PASS: SDK fails open (returns ok: false without throwing) when server is down
+
+--- 9. BLOCKLIST PRIVATE RANGE & ALLOWLIST GUARDS ---
+  PASS: Detects 127.0.0.1 as private/loopback
+  PASS: Detects 10.0.0.5 as private
+  PASS: Detects 192.168.1.1 as private
+  PASS: Detects ::1 as loopback
+  PASS: Blocklist refuses private/loopback IP
+  PASS: Blocklist refuses allowlisted IP
+
+--- 10. AI TRIAGE PROMPT-INJECTION DEFENSE ---
+  PASS: AI Triage is OFF by default
+  PASS: Prompt isolates untrusted User-Agent inside delimited block and strips tag breakout
+  PASS: AI output schema forces advisoryOnly=true and label='AI-generated, verify'
+  PASS: Extra status-change fields stripped from AI output
+
+--- 11. SIMULATION LOCALHOST GUARD ---
+  PASS: Simulation refuses non-localhost target
+
+===============================================================================
+WEEK 1 VERIFICATION RESULTS: 28 PASSED, 0 FAILED
+===============================================================================
+
+[EXIT CODE: 0 | TIMED_OUT: false | DURATION: 165873ms]
+
+================================================================================
+COMMAND: npm run test:phase-a
+STARTED: 2026-12-30T10:27:44.252Z
+================================================================================
+
+> sentineldesk@0.1.0 test:phase-a
+> tsx scripts/test-phase-a.ts
+
+===============================================================================
+SENTINEL DESK — PHASE A PRODUCTION FOUNDATION TEST SUITE
+===============================================================================
+
+--- 1. ENVIRONMENT VALIDATION (A4) ---
+  PASS: Production env check rejects missing DATABASE_URL/AUTH_SECRET/CRON_SECRET/postgres
+  PASS: Production env check passes when all required vars set
+
+--- 2. SECURITY HEADERS, TIMING CHECK & ERROR MASKING (A3) ---
+  PASS: next.config.mjs defines CSP (frame-ancestors), nosniff, Referrer-Policy, Permissions-Policy
+  PASS: constantTimeEqualStrings returns true for identical and false for differing
+  PASS: safePublicError hides internal details in production
+  PASS: Demo account fallback refuses login in NODE_ENV=production
+
+--- 3. FIRST-ADMIN BOOTSTRAP & FORCED MFA (A3) ---
+  PASS: Bootstrap reports needsBootstrap=false when Admin already exists in Postgres
+  PASS: Bootstrap blocks second Admin with 409 Conflict in seeded DB
+
+--- 4. LAZY LIVENESS & CRON MAINTENANCE (A2) ---
+  PASS: Lazy liveness flags >15m silence as SILENT_WARNING and <=15m as ACTIVE
+  PASS: Cron maintenance rejects missing CRON_SECRET with 401
+  PASS: verifyCronSecretHeader verifies valid Bearer secret
+  PASS: Cron maintenance succeeds with valid CRON_SECRET
+
+--- 5. COMMON EVENT NORMALIZER, BATCH API & SDK (A5) ---
+  PASS: Normalizer converts SDK format into Common Event Schema v1 with hashed user.id
+  PASS: POST /api/events/batch returns partial accept/reject counts
+  PASS: POST /api/events/batch enforces max 100 events cap
+  PASS: SDK sendBatch fails open when server is unreachable
+
+--- 6. IP ENRICHMENT & PRIVATE IP GUARD (A6) ---
+  PASS: Enrichment NEVER calls external provider for private/loopback IPs
+  PASS: Enrichment caches public IP with TTL (second lookup hits cache)
+  PASS: IP intelligence attaches country and ASN enrichment fields
+
+===============================================================================
+PHASE A VERIFICATION RESULTS: 19 PASSED, 0 FAILED
+===============================================================================
+
+[EXIT CODE: 0 | TIMED_OUT: false | DURATION: 146523ms]
+
+================================================================================
+COMMAND: npm run test:week2
+STARTED: 2026-12-30T10:30:10.775Z
+================================================================================
+
+> sentineldesk@0.1.0 test:week2
+> tsx scripts/test-week2.ts
+
+===============================================================================
+SENTINEL DESK — WEEK 2 (PHASE B) SEARCH, CORRELATION & SOAR TEST SUITE
+===============================================================================
+
+--- 1. QUERY LANGUAGE SAFETY & PARAMETERIZATION (B1) ---
+  PASS: Query parser rejects SQL injection payload (; DROP TABLE / --)
+  PASS: Query parser rejects UNION SELECT SQL injection
+  PASS: Query parser rejects non-allowlisted fields
+  PASS: Valid query compiles strictly to parameterized Prisma AND/OR/NOT object
+  PASS: CSV export neutralizes spreadsheet formula injection (=CMD -> '=CMD)
+
+--- 2. TENANT ISOLATION ACROSS SEARCH / RULES / RESPONSES ---
+  PASS: Search ignores client orgId override: Tenant A sees hit while Tenant B gets 200 with 0 results
+  PASS: Custom correlation rule created in Tenant A is invisible to Tenant B
+  PASS: Tenant B cannot list or approve Tenant A response actions
+
+--- 3. SEQUENCE CORRELATION ORDERING & DRY RUN (B2) ---
+  PASS: Out-of-order events do NOT trigger SEQUENCE rule
+  PASS: Strictly ordered events DO trigger SEQUENCE rule
+  PASS: Dry Run detects historical sequence match while creating 0 alerts
+  PASS: Direct dryRunCorrelationRule matches entity 198.51.100.155
+
+--- 4. CONCURRENT INGEST DEDUP & BATCH PARTIAL FAILURES ---
+  PASS: Concurrent ingestion burst creates exactly 1 grouped scanner alert (no duplicates)
+  PASS: Batch ingestion reports partial accept/reject counts cleanly
+
+--- 5. SOAR SAFETY GUARDS: BLOCKLIST, KILL SWITCH, SSRF, EXPIRY (B3) ---
+  PASS: BLOCK_IP rejects loopback 127.0.0.1
+  PASS: BLOCK_IP rejects allowlisted IP 203.0.113.200
+  PASS: ResponseSettings & NOTIFY reject cloud metadata / SSRF URLs
+  PASS: Signed outbound webhook passes constant-time HMAC verification
+  PASS: Global kill switch prevents BLOCK_IP autoRun execution and keeps IP off blocklist
+  PASS: Approving BLOCK_IP after disabling kill switch executes and adds IP to blocklist
+  PASS: Overdue BLOCK_IP expires cleanly and removes blocklist entry idempotently
+
+--- 6. MULTI-INSTANCE RATE LIMIT PARITY & MAINTENANCE CRON ---
+  PASS: PostgresStateStore preserves cumulative rate-limit counts across simulated instances
+  PASS: Cron maintenance rejects wrong CRON_SECRET (401) and runs idempotently
+
+--- 7. CONNECTOR SDK BLOCKLIST HELPER & EXPRESS MIDDLEWARE ---
+  PASS: SDK isBlocked() fails open (returns false) when Sentinel is unreachable
+  PASS: Express middleware calls next() fail-open when Sentinel is unreachable
+  PASS: searchTenantEvents direct helper returns matched rows
+
+===============================================================================
+WEEK 2 SUITE SUMMARY: 26/26 assertions passed.
+===============================================================================
+
+[EXIT CODE: 0 | TIMED_OUT: false | DURATION: 359732ms]
+
+================================================================================
+COMMAND: npx tsx scripts/test-stage8-security-verification.ts
+STARTED: 2026-12-30T10:36:10.508Z
+================================================================================
+===============================================================================
+SENTINEL DESK — STAGE 8 COMPLETE SECURITY VERIFICATION SUITE
+Comprehensive 8-Domain Security & Resilience Verification
+===============================================================================
+
+--- 1. ORGANISATION ISOLATION (Company A vs Company B) ---
+  ✓ Analyst Alex authenticated and verified for Acme Corp
+  ✓ Company A user strictly blocked from reading Company B records (TenantAccessDeniedError)
+  ✓ Acme Corp telemetry query returns 0 CyberShield events (Cross-tenant leak = 0)
+  ✓ Acme Corp cannot fetch or mutate CyberShield alert 'ALT-CS-001' (Returns undefined)
+
+--- 2. PERMISSIONS & ROLE BOUNDARIES (Analyst vs Admin) ---
+  ✓ User Alex Chen is verified with ANALYST role
+  ✓ User Morgan Vance is verified with ADMIN role
+  ✓ Analyst role strictly prohibited from modifying alert notification configuration
+  ✓ Admin role successfully authorized to update notification configuration
+  ✓ Privileged admin action sealed in append-only audit trail
+
+--- 3. CREDENTIALS & INGESTION KEYS ---
+  ✓ Generated write-only token has prefix 'snt_ingest_'
+  ✓ Key stored strictly as 64-character SHA-256 hash
+  ✓ Valid active token successfully resolves to event source
+  ✓ Source identity derived directly from token
+  ✓ Revoked ingestion token is strictly rejected (returns null / 401)
+  ✓ Ingestion key is not a JWT session cookie
+  ✓ Ingestion key does not represent a user identity and cannot authenticate user APIs
+
+--- 4. DETECTION ENGINE BOUNDARY & CONCURRENCY TESTS ---
+  ✓ Attempt 1/4: Below threshold (5). No alert generated.
+  ✓ Attempt 2/4: Below threshold (5). No alert generated.
+  ✓ Attempt 3/4: Below threshold (5). No alert generated.
+  ✓ Attempt 4/4: Below threshold (5). No alert generated.
+  ✓ 5th attempt crosses threshold: thresholdCrossed = true
+  ✓ 5th attempt triggers action = CREATED
+  ✓ Generated alert has severity = CRITICAL
+  ✓ Boundary check: Event occurred at 5m01s ago is strictly EXCLUDED from sliding window
+  ✓ Late event handling: Ingestion correctly uses occurredAt timestamp for sliding window evaluation
+  ✓ Concurrency serialization: Exactly ONE alert created across 10 simultaneous requests
+  ✓ Zero duplicate alerts in store: Single open alert per matching group preserved
+
+--- 5. RELIABILITY, DEDUPLICATION & RETRY FLOW ---
+  ✓ Idempotency engine recognizes duplicate submission (sourceId + eventId)
+  ✓ Transient delivery failure recorded as RETRYING
+  ✗ FAIL: Retry upon recovery succeeds: status = DELIVERED
+  ✓ Delivery record updated in-place without spawning duplicate delivery rows
+
+--- 6. UNTRUSTED LOGS & INJECTION DEFENSE ---
+  ✓ Identifies active <script> tag as malicious
+  ✓ HTML entity encoding safely neutralizes script tags
+  ✓ Safe display contains 0 executable tags
+  ✓ Identifies <img onerror=...> as malicious
+  ✓ Image error handler tags neutralized into &lt;img...
+  ✓ Detects dangerous 'javascript:' scheme in log text
+  ✓ CSV Formula Injection neutralized by prepending single quote ('=cmd...)
+
+--- 7. RESOURCE LIMITS & INGESTION FLOOD DEFENSE ---
+  ✓ Payload size cap is strictly 64 KB (65,536 bytes)
+  ✓ Oversized payload size is 70146 bytes (> 64 KB cap)
+  ✓ Malformed schema rejected with validation errors
+  ✓ Validation identified missing required fields
+  ✓ Source ingestion rate limit is calibrated to 120 events/min
+  ✓ Baseline request within quota is allowed
+
+--- 8. DISASTER RECOVERY & BACKUP RESTORATION ---
+  ✓ Backup created with version = 1
+  ✓ Backup strictly scoped to organisationId
+  ✓ Backup sealed with 64-character SHA-256 checksum
+  ✓ Backup includes security events
+  ✓ Backup includes audit records
+  ✓ Unmodified backup snapshot passes integrity verification
+  ✓ Tampered backup snapshot fails checksum verification (Checksum mismatch)
+  Simulating total database disaster / tenant wipe...
+  ✓ Disaster simulated: Tenant events wiped to 0
+  ✓ Disaster simulated: Tenant alerts wiped to 0
+  ✓ Append-only AuditRecord preserved in Postgres (trigger active)
+  Executing backup restore engine...
+  ✓ Backup restoration reported success = true
+  ✓ All 1 events restored completely
+  ✓ All 4 audit records restored completely
+  ✓ Cryptographic hash chain verified 100% intact after disaster recovery restore
+  ✓ Live post-restore audit chain verified: 4 sequential records mathematically intact
+
+===============================================================================
+STAGE 8 VERIFICATION RESULTS: 58 PASSED, 1 FAILED
+===============================================================================
+
+[EXIT CODE: 1 | TIMED_OUT: false | DURATION: 127825ms]

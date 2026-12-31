@@ -1,5 +1,4 @@
 import { prisma, isDatabaseConnected } from "@/lib/prisma";
-import { Role } from "@prisma/client";
 
 // In-memory tracking for local non-DB tests of bootstrap flow
 let memoryBootstrapped = false;
@@ -28,8 +27,8 @@ export function resetBootstrapForTesting(): void {
 export async function hasExistingAdmin(): Promise<boolean> {
   const dbConnected = await isDatabaseConnected();
   if (dbConnected) {
-    const count = await prisma.membership.count({ where: { role: Role.ADMIN } });
-    return count > 0;
+    const rows = await prisma.$queryRaw<Array<{ exists: boolean }>>`SELECT sentinel_has_any_admin() AS "exists"`;
+    return Boolean(rows[0]?.exists);
   }
   return memoryBootstrapped;
 }

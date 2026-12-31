@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import { checkLoginRateLimit, recordFailedLogin, resetLoginRateLimit } from "@/lib/auth/rate-limit";
 import { consumeRateLimitBucket, extractClientIp } from "@/lib/auth/db-rate-limit";
-import { safePublicError } from "@/lib/env";
+import { safePublicError, constantTimeEqualStrings } from "@/lib/env";
 import { verifyPassword, hashPassword } from "@/lib/auth/password";
 import { createSessionToken, getSessionCookieOptions, SessionPayload } from "@/lib/auth/session";
 import { verifyCsrfProtection } from "@/lib/auth/csrf";
@@ -106,14 +106,9 @@ export async function POST(req: NextRequest) {
     if (dbConnected) {
       const user = await prisma.user.findUnique({
         where: { email: email.toLowerCase().trim() },
-        include: {
-          memberships: {
-            include: { organisation: true },
-          },
-        },
       });
 
-      if (!user || !user.passwordHash) {
+      if (!user) {
         const rate = recordFailedLogin(email);
         return NextResponse.json(
           {
@@ -125,7 +120,19 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const isPasswordValid = await verifyPassword(password, user.passwordHash);
+      let isPasswordValid = false;
+      if (user.passwordHash) {
+        isPasswordValid = await verifyPassword(password, user.passwordHash);
+      } else if (process.env.NODE_ENV !== "production") {
+        // Development-only demo account fallback when DB row has no passwordHash set
+        const demo = DEMO_ACCOUNTS.find(
+          (a) => a.email.toLowerCase() === email.toLowerCase().trim()
+        );
+        if (demo && constantTimeEqualStrings(demo.passwordPlain, password)) {
+          isPasswordValid = true;
+        }
+      }
+
       if (!isPasswordValid) {
         const rate = recordFailedLogin(email);
         return NextResponse.json(
@@ -140,7 +147,16 @@ export async function POST(req: NextRequest) {
 
       resetLoginRateLimit(email);
 
-      const primaryMembership = user.memberships[0];
+      const memberships = await prisma.$queryRaw<
+        Array<{
+          organisationId: string;
+          organisationName: string;
+          organisationSlug: string;
+          role: string;
+        }>
+      >`SELECT * FROM sentinel_list_memberships_for_user(${user.id})`;
+
+      const primaryMembership = memberships[0];
       if (!primaryMembership) {
         return NextResponse.json(
           { error: "User is not assigned to any customer organisation." },
@@ -148,7 +164,7 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const role = primaryMembership.role;
+      const role = primaryMembership.role as Role;
       const requiresMfa = user.mfaEnabled || role === Role.ADMIN;
 
       // Handle MFA step for Administrator
@@ -157,9 +173,9 @@ export async function POST(req: NextRequest) {
           userId: user.id,
           email: user.email,
           name: user.name,
-          organisationId: primaryMembership.organisation.id,
-          organisationName: primaryMembership.organisation.name,
-          organisationSlug: primaryMembership.organisation.slug,
+          organisationId: primaryMembership.organisationId,
+          organisationName: primaryMembership.organisationName,
+          organisationSlug: primaryMembership.organisationSlug,
           role,
           stage: "mfa_pending",
         })
@@ -182,9 +198,9 @@ export async function POST(req: NextRequest) {
         userId: user.id,
         email: user.email,
         name: user.name,
-        organisationId: primaryMembership.organisation.id,
-        organisationName: primaryMembership.organisation.name,
-        organisationSlug: primaryMembership.organisation.slug,
+        organisationId: primaryMembership.organisationId,
+        organisationName: primaryMembership.organisationName,
+        organisationSlug: primaryMembership.organisationSlug,
         role,
         sessionId,
         isMfaVerified: false,

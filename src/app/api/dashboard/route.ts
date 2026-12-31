@@ -3,17 +3,14 @@ import { NextRequest, NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
 import { getTenantDashboardSummary, getTenantAlerts, getTenantEvents } from "@/lib/tenant/scoped-queries";
-import { verifyServerTenantMembership, TenantAccessDeniedError } from "@/lib/tenant/context";
+import { TenantAccessDeniedError } from "@/lib/tenant/context";
 
 async function handleGET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const orgId = searchParams.get("orgId") || "org_acme_corp";
-    const userId = searchParams.get("userId") || "usr_analyst_alex";
 
-    // Server-side membership verification
-    await verifyServerTenantMembership(userId, orgId);
-
+    // secureRoute already runs requireSession -> verifyServerTenantMembership
     // Run parallel tenant-scoped queries
     const [summaryRes, alertsRes, eventsRes] = await Promise.all([
       getTenantDashboardSummary(orgId),

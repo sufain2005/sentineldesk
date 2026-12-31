@@ -165,19 +165,18 @@ class PostgresStateStore implements StateStore {
         expiresAt: { lte: now },
       },
     });
-    try {
-      await prisma.stateCounter.create({
-        data: {
+    const inserted = await prisma.stateCounter.createMany({
+      data: [
+        {
           bucketKey: "idempotency",
           member: key,
           occurredAt: now,
           expiresAt,
         },
-      });
-      return true;
-    } catch {
-      return false;
-    }
+      ],
+      skipDuplicates: true,
+    });
+    return inserted.count > 0;
   }
 }
 

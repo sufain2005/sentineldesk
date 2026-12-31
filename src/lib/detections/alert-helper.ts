@@ -1,4 +1,4 @@
-import { prisma, isDatabaseConnected } from "@/lib/prisma";
+import { prisma, isDatabaseConnected, withTenantTransaction } from "@/lib/prisma";
 import { withGroupLock } from "@/lib/detection/mutex";
 import { memoryStore } from "@/lib/detection/memory-store";
 import { dispatchAlertNotification } from "@/lib/notifications/dispatcher";
@@ -48,7 +48,7 @@ export async function upsertDetectorAlert(
     const dbConnected = await isDatabaseConnected();
 
     if (dbConnected) {
-      return prisma.$transaction(async (tx) => {
+      const txResult = await withTenantTransaction(organisationId, async (tx) => {
         const existing = await tx.securityAlert.findFirst({
           where: {
             organisationId,
@@ -73,7 +73,7 @@ export async function upsertDetectorAlert(
             },
           });
           await tx.securityEvent
-            .update({ where: { id: eventId }, data: { alertId: updated.id } })
+            .updateMany({ where: { id: eventId, organisationId }, data: { alertId: updated.id } })
             .catch(() => {});
 
           const alert: SecurityAlert = {
@@ -110,18 +110,8 @@ export async function upsertDetectorAlert(
           },
         });
         await tx.securityEvent
-          .update({ where: { id: eventId }, data: { alertId: created.id } })
+          .updateMany({ where: { id: eventId, organisationId }, data: { alertId: created.id } })
           .catch(() => {});
-
-        await recordAuditEvent({
-          organisationId,
-          userId: null,
-          userName: "Sentinel Detection Engine",
-          action: "ALERT_GENERATED",
-          targetType: "ALERT",
-          targetId: created.id,
-          details: { detectionRule, mitreTechnique, mitreTactic, account, sourceName },
-        });
 
         const alert: SecurityAlert = {
           id: created.id,
@@ -140,6 +130,20 @@ export async function upsertDetectorAlert(
         };
         return { alert, action: "CREATED" as const };
       });
+
+      if (txResult.action === "CREATED") {
+        await recordAuditEvent({
+          organisationId,
+          userId: null,
+          userName: "Sentinel Detection Engine",
+          action: "ALERT_GENERATED",
+          targetType: "ALERT",
+          targetId: txResult.alert.id,
+          details: { detectionRule, mitreTechnique, mitreTactic, account, sourceName },
+        }).catch(() => {});
+      }
+
+      return txResult;
     }
 
     // In-memory store path

@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { prisma, isDatabaseConnected } from "@/lib/prisma";
+import { prisma, isDatabaseConnected, withTenantTransaction } from "@/lib/prisma";
 import { withGroupLock } from "./mutex";
 import { memoryStore } from "./memory-store";
 import { DetectionContext, DetectionResult } from "./types";
@@ -76,7 +76,141 @@ async function evaluateDatabaseDetection(
     eventId,
   } = context;
 
-  return prisma.$transaction(async (tx) => {
+  // Fast atomic batch CTE path: evaluates sliding window count and increments an existing
+  // OPEN/INVESTIGATING alert (and links the current event) in a single PgBouncer roundtrip
+  // with RLS tenant context set, avoiding multi-roundtrip transaction stalls under bursts.
+  const [, fastRows] = await prisma.$transaction([
+    prisma.$executeRaw`SELECT set_config('app.current_organisation_id', ${organisationId}, true)`,
+    prisma.$queryRaw<
+      Array<{
+        matchCount: number;
+        alertId: string | null;
+        title: string | null;
+        description: string | null;
+        severity: string | null;
+        status: string | null;
+        detectionRule: string | null;
+        account: string | null;
+        source: string | null;
+        matchedEventsCount: number | null;
+        createdAt: Date | null;
+        updatedAt: Date | null;
+      }>
+    >`
+      WITH matched AS (
+        SELECT COUNT(*)::int AS cnt
+        FROM "SecurityEvent"
+        WHERE "organisationId" = ${organisationId}
+          AND "eventSourceId" = ${eventSourceId}
+          AND LOWER("account") = LOWER(${account})
+          AND "eventType" = 'auth.login.failed'
+          AND "occurredAt" >= ${windowStart}
+          AND "occurredAt" <= ${windowEnd}
+      ),
+      existing AS (
+        SELECT "id", "matchedEventsCount"
+        FROM "SecurityAlert"
+        WHERE "organisationId" = ${organisationId}
+          AND LOWER("account") = LOWER(${account})
+          AND "source" = ${sourceName}
+          AND "status" IN ('OPEN'::"AlertStatus", 'INVESTIGATING'::"AlertStatus")
+          AND "detectionRule" = ${DETECTION_RULE_ID}
+        ORDER BY "createdAt" DESC
+        LIMIT 1
+      ),
+      upd_event AS (
+        UPDATE "SecurityEvent" se
+        SET "alertId" = e."id"
+        FROM matched m, existing e
+        WHERE m.cnt >= ${FAILED_LOGINS_THRESHOLD}
+          AND se."organisationId" = ${organisationId}
+          AND se."eventSourceId" = ${eventSourceId}
+          AND se."eventType" = 'auth.login.failed'
+          AND LOWER(se."account") = LOWER(${account})
+          AND (
+            (se."occurredAt" >= ${windowStart} AND se."occurredAt" <= ${windowEnd})
+            OR (${eventId ?? ""} <> '' AND se."id" = ${eventId ?? ""})
+          )
+          AND (se."alertId" IS NULL OR se."alertId" <> e."id")
+        RETURNING se."id"
+      ),
+      upd_alert AS (
+        UPDATE "SecurityAlert" sa
+        SET "matchedEventsCount" = CASE
+              WHEN EXISTS (SELECT 1 FROM upd_event)
+                THEN sa."matchedEventsCount" + (SELECT COUNT(*)::int FROM upd_event)
+              WHEN ${eventId ?? ""} = ''
+                THEN GREATEST(sa."matchedEventsCount" + 1, m.cnt)
+              ELSE sa."matchedEventsCount"
+            END,
+            "updatedAt" = CASE
+              WHEN EXISTS (SELECT 1 FROM upd_event) OR ${eventId ?? ""} = ''
+                THEN NOW()
+              ELSE sa."updatedAt"
+            END
+        FROM matched m, existing e
+        WHERE sa."id" = e."id"
+          AND m.cnt >= ${FAILED_LOGINS_THRESHOLD}
+        RETURNING sa."id", sa."title", sa."description", sa."severity"::text AS "severity",
+                  sa."status"::text AS "status", sa."detectionRule", sa."account", sa."source",
+                  sa."matchedEventsCount", sa."createdAt", sa."updatedAt"
+      )
+      SELECT
+        m.cnt AS "matchCount",
+        ua."id" AS "alertId",
+        ua."title",
+        ua."description",
+        ua."severity",
+        ua."status",
+        ua."detectionRule",
+        ua."account",
+        ua."source",
+        ua."matchedEventsCount",
+        ua."createdAt",
+        ua."updatedAt"
+      FROM matched m
+      LEFT JOIN upd_alert ua ON TRUE
+    `,
+  ]);
+
+  const fast = fastRows[0];
+  if (fast) {
+    if (fast.matchCount < FAILED_LOGINS_THRESHOLD) {
+      return {
+        ruleId: DETECTION_RULE_ID,
+        thresholdCrossed: false,
+        matchedEventsCount: fast.matchCount,
+        action: "NONE",
+        reason: `${fast.matchCount} of ${FAILED_LOGINS_THRESHOLD} failed logins detected in 5-minute window. Threshold not met.`,
+      };
+    }
+
+    if (fast.alertId && fast.title && fast.severity && fast.status && fast.detectionRule && fast.account && fast.source && fast.createdAt && fast.updatedAt) {
+      return {
+        ruleId: DETECTION_RULE_ID,
+        thresholdCrossed: true,
+        matchedEventsCount: fast.matchedEventsCount ?? fast.matchCount,
+        action: "UPDATED",
+        alertId: fast.alertId,
+        alert: {
+          id: fast.alertId,
+          title: fast.title,
+          description: fast.description ?? "",
+          severity: fast.severity as Severity,
+          status: fast.status as AlertStatus,
+          detectionRule: fast.detectionRule,
+          account: fast.account,
+          source: fast.source,
+          matchedEventsCount: fast.matchedEventsCount ?? fast.matchCount,
+          createdAt: new Date(fast.createdAt).toISOString(),
+          updatedAt: new Date(fast.updatedAt).toISOString(),
+        },
+        reason: `Matched event incremented to existing open alert (${fast.alertId}). Duplicate alert prevented.`,
+      };
+    }
+  }
+
+  return withTenantTransaction(organisationId, async (tx) => {
     // 1. Query failed logins for this group within the 5-minute sliding window
     const matchingEvents = await tx.securityEvent.findMany({
       where: {

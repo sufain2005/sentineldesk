@@ -1,6 +1,6 @@
 import { secureRoute } from "@/lib/auth/secure-route";
 import { NextRequest, NextResponse } from "next/server";
-import { prisma, isDatabaseConnected } from "@/lib/prisma";
+import { prisma, isDatabaseConnected, runWithTenant } from "@/lib/prisma";
 import { memoryStore } from "@/lib/detection/memory-store";
 import {
   transitionIncidentStatus,
@@ -36,19 +36,21 @@ async function handleGET(req: NextRequest, { params }: RouteContext) {
     const dbConnected = await isDatabaseConnected();
 
     if (dbConnected) {
-      const alert = await prisma.securityAlert.findFirst({
-        where: { id: alertId, organisationId: orgId },
-        include: {
-          assignedTo: true,
-          notes: {
-            include: { author: true },
-            orderBy: { createdAt: "desc" },
+      const alert = await runWithTenant(orgId, () =>
+        prisma.securityAlert.findFirst({
+          where: { id: alertId, organisationId: orgId },
+          include: {
+            assignedTo: true,
+            notes: {
+              include: { author: true },
+              orderBy: { createdAt: "desc" },
+            },
+            events: {
+              orderBy: { occurredAt: "asc" },
+            },
           },
-          events: {
-            orderBy: { occurredAt: "asc" },
-          },
-        },
-      });
+        })
+      );
 
       if (!alert) {
         return NextResponse.json(

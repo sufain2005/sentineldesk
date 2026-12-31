@@ -2,7 +2,7 @@
 
 import React, { createContext, useContext, useState, useEffect } from "react";
 import { usePathname } from "next/navigation";
-import { DEMO_ORGANISATIONS, DEMO_ANALYST_USER } from "@/lib/tenant/context";
+import { DEMO_ORGANISATIONS, DEMO_ANALYST_USER } from "@/lib/tenant/constants";
 
 interface Organisation {
   id: string;

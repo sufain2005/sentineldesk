@@ -1,6 +1,6 @@
 import { sendEmail } from "./email";
 import { retryRawSignedWebhook } from "@/lib/response/webhook";
-import { prisma, isDatabaseConnected } from "@/lib/prisma";
+import { prisma, isDatabaseConnected, runWithTenant } from "@/lib/prisma";
 import { memoryStore } from "@/lib/detection/memory-store";
 import { appendAuditRecord } from "@/lib/audit/tamper-evident";
 import {
@@ -350,15 +350,17 @@ export async function retryNotificationDelivery(
     };
 
     if (dbConnected) {
-      await prisma.notificationDelivery.update({
-        where: { id: delivery.id },
-        data: {
-          status: "FAILED" as any,
-          attempts: delivery.maxAttempts,
-          errorReason: failedUpdates.errorReason,
-          lastAttemptAt: now,
-        },
-      });
+      await runWithTenant(organisationId, () =>
+        prisma.notificationDelivery.update({
+          where: { id: delivery.id },
+          data: {
+            status: "FAILED" as any,
+            attempts: delivery.maxAttempts,
+            errorReason: failedUpdates.errorReason,
+            lastAttemptAt: now,
+          },
+        })
+      );
     } else {
       memoryStore.updateNotificationDelivery(delivery.id, failedUpdates);
     }
@@ -400,16 +402,18 @@ export async function retryNotificationDelivery(
   };
 
   if (dbConnected) {
-    await prisma.notificationDelivery.update({
-      where: { id: delivery.id },
-      data: {
-        status: newStatus as any,
-        attempts: nextAttempt,
-        deliveredAt: deliveredAt ? new Date(deliveredAt) : null,
-        errorReason,
-        lastAttemptAt: now,
-      },
-    });
+    await runWithTenant(organisationId, () =>
+      prisma.notificationDelivery.update({
+        where: { id: delivery.id },
+        data: {
+          status: newStatus as any,
+          attempts: nextAttempt,
+          deliveredAt: deliveredAt ? new Date(deliveredAt) : null,
+          errorReason,
+          lastAttemptAt: now,
+        },
+      })
+    );
   } else {
     memoryStore.updateNotificationDelivery(delivery.id, updates);
   }

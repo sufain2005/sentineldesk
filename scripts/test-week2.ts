@@ -1,7 +1,9 @@
 import { NextRequest } from "next/server";
 import { memoryStore } from "../src/lib/detection/memory-store";
 import { inMemoryStateStore, postgresStateStore } from "../src/lib/storage/state-store";
-import { prisma, isDatabaseConnected } from "../src/lib/prisma";
+import { prisma, isDatabaseConnected, runWithTenant } from "../src/lib/prisma";
+import { hashIngestionKey } from "../src/lib/ingestion/credentials";
+import { getTenantAlerts } from "../src/lib/tenant/scoped-queries";
 import { createSessionToken, SESSION_COOKIE_NAME } from "../src/lib/auth/session";
 import {
   parseSearchQuery,
@@ -84,6 +86,51 @@ async function run() {
   resetIpListsForTesting();
   resetResponseActionsForTesting();
 
+  const dbActive = await isDatabaseConnected();
+  let dbSourceId = "src_acme_auth";
+  if (dbActive) {
+    await runWithTenant("org_acme_corp", async () => {
+      const demoSrc = await prisma.eventSource.upsert({
+        where: { organisationId_name: { organisationId: "org_acme_corp", name: "auth-service-demo-sdk" } },
+        update: { apiKeyHash: hashIngestionKey("snt_ingest_auth_acme_demo_secret_token_2026"), status: "ACTIVE" },
+        create: {
+          organisationId: "org_acme_corp",
+          name: "auth-service-demo-sdk",
+          type: "IDP_AUTHENTICATION",
+          apiKeyHash: hashIngestionKey("snt_ingest_auth_acme_demo_secret_token_2026"),
+          keyPrefix: "snt_ingest_auth_ac...",
+          status: "ACTIVE",
+        },
+      });
+      dbSourceId = demoSrc.id;
+
+      await prisma.ipListEntry.deleteMany({
+        where: {
+          organisationId: "org_acme_corp",
+          ipAddress: { in: ["203.0.113.200", "198.51.100.211", "198.51.100.91"] },
+        },
+      });
+      await prisma.securityAlert.deleteMany({
+        where: {
+          organisationId: "org_acme_corp",
+          OR: [
+            { account: { contains: "198.51.100.188" } },
+            { description: { contains: "198.51.100.188" } },
+          ],
+        },
+      });
+      await prisma.responseAction.deleteMany({
+        where: {
+          organisationId: "org_acme_corp",
+          target: { in: ["198.51.100.91", "198.51.100.211"] },
+        },
+      });
+      await prisma.responseSettings.deleteMany({
+        where: { organisationId: "org_acme_corp" },
+      });
+    });
+  }
+
   const acmeAdminCookie = await makeAuthCookie({
     userId: "usr_admin_morgan",
     email: "morgan.admin@sentineldesk.internal",
@@ -142,20 +189,43 @@ async function run() {
   );
 
   // Formula-injection CSV export check
-  memoryStore.addEvent({
-    id: "evt_csv_formula",
-    organisationId: "org_acme_corp",
-    eventSourceId: "src_acme_auth",
-    eventSource: "auth-service",
-    eventType: "auth.login.failed",
-    severity: "HIGH",
-    account: "=CMD('calc')@evil.test",
-    sourceIp: "198.51.100.77",
-    action: "BLOCKED",
-    timestamp: new Date().toISOString(),
-    occurredAt: new Date(),
-    receivedAt: new Date(),
-  });
+  const csvNow = new Date();
+  if (dbActive) {
+    await runWithTenant("org_acme_corp", () =>
+      prisma.securityEvent.upsert({
+        where: { id: "evt_csv_formula" },
+        update: { occurredAt: csvNow, timestamp: csvNow, account: "=CMD('calc')@evil.test", sourceIp: "198.51.100.77" },
+        create: {
+          id: "evt_csv_formula",
+          organisationId: "org_acme_corp",
+          eventSourceId: dbSourceId,
+          eventType: "auth.login.failed",
+          severity: "HIGH",
+          account: "=CMD('calc')@evil.test",
+          sourceIp: "198.51.100.77",
+          action: "BLOCKED",
+          timestamp: csvNow,
+          occurredAt: csvNow,
+          receivedAt: csvNow,
+        },
+      })
+    );
+  } else {
+    memoryStore.addEvent({
+      id: "evt_csv_formula",
+      organisationId: "org_acme_corp",
+      eventSourceId: "src_acme_auth",
+      eventSource: "auth-service",
+      eventType: "auth.login.failed",
+      severity: "HIGH",
+      account: "=CMD('calc')@evil.test",
+      sourceIp: "198.51.100.77",
+      action: "BLOCKED",
+      timestamp: csvNow.toISOString(),
+      occurredAt: csvNow,
+      receivedAt: csvNow,
+    });
+  }
   const exportRes = await searchExportGet(
     new NextRequest("http://localhost/api/search/export?q=ip:198.51.100.77", {
       headers: { cookie: acmeAdminCookie },
@@ -225,6 +295,11 @@ async function run() {
       tenantBRulesRes.status === 200 &&
       !tenantBRulesData.rules.some((r: { id: string }) => r.id === createdAcmeRule.id)
   );
+  if (createdAcmeRule?.id && (await isDatabaseConnected())) {
+    await runWithTenant("org_acme_corp", async () => {
+      await prisma.correlationRule.deleteMany({ where: { id: createdAcmeRule.id } });
+    });
+  }
 
   const acmeProposal = await proposeResponseAction({
     organisationId: "org_acme_corp",
@@ -330,38 +405,79 @@ async function run() {
   check("Strictly ordered events DO trigger SEQUENCE rule", inOrderRes.matched);
 
   // Dry run creates ZERO alerts (historical timestamps in [now-24h, now])
-  memoryStore.addEvent({
-    id: "evt_dr_1",
-    organisationId: "org_acme_corp",
-    eventSourceId: "src_acme_auth",
-    eventSource: "auth-service",
-    eventType: "http.scan.probe" as never,
-    severity: "MEDIUM",
-    account: "anon",
-    sourceIp: "198.51.100.155",
-    httpPath: "/.env",
-    action: "BLOCKED",
-    timestamp: new Date(t0 - 10_000).toISOString(),
-    occurredAt: new Date(t0 - 10_000),
-    receivedAt: new Date(t0 - 10_000),
-  });
-  memoryStore.addEvent({
-    id: "evt_dr_2",
-    organisationId: "org_acme_corp",
-    eventSourceId: "src_acme_auth",
-    eventSource: "auth-service",
-    eventType: "http.error.response" as never,
-    severity: "HIGH",
-    account: "anon",
-    sourceIp: "198.51.100.155",
-    httpPath: "/search?q=' UNION SELECT username FROM users--",
-    action: "ALLOWED",
-    timestamp: new Date(t0 - 5_000).toISOString(),
-    occurredAt: new Date(t0 - 5_000),
-    receivedAt: new Date(t0 - 5_000),
-  });
+  if (dbActive) {
+    await runWithTenant("org_acme_corp", async () => {
+      await prisma.securityEvent.upsert({
+        where: { id: "evt_dr_1" },
+        update: { occurredAt: new Date(t0 - 10_000), timestamp: new Date(t0 - 10_000) },
+        create: {
+          id: "evt_dr_1",
+          organisationId: "org_acme_corp",
+          eventSourceId: dbSourceId,
+          eventType: "http.scan.probe",
+          severity: "MEDIUM",
+          account: "anon",
+          sourceIp: "198.51.100.155",
+          httpPath: "/.env",
+          action: "BLOCKED",
+          timestamp: new Date(t0 - 10_000),
+          occurredAt: new Date(t0 - 10_000),
+          receivedAt: new Date(t0 - 10_000),
+        },
+      });
+      await prisma.securityEvent.upsert({
+        where: { id: "evt_dr_2" },
+        update: { occurredAt: new Date(t0 - 5_000), timestamp: new Date(t0 - 5_000) },
+        create: {
+          id: "evt_dr_2",
+          organisationId: "org_acme_corp",
+          eventSourceId: dbSourceId,
+          eventType: "http.error.response",
+          severity: "HIGH",
+          account: "anon",
+          sourceIp: "198.51.100.155",
+          httpPath: "/search?q=' UNION SELECT username FROM users--",
+          action: "ALLOWED",
+          timestamp: new Date(t0 - 5_000),
+          occurredAt: new Date(t0 - 5_000),
+          receivedAt: new Date(t0 - 5_000),
+        },
+      });
+    });
+  } else {
+    memoryStore.addEvent({
+      id: "evt_dr_1",
+      organisationId: "org_acme_corp",
+      eventSourceId: "src_acme_auth",
+      eventSource: "auth-service",
+      eventType: "http.scan.probe" as never,
+      severity: "MEDIUM",
+      account: "anon",
+      sourceIp: "198.51.100.155",
+      httpPath: "/.env",
+      action: "BLOCKED",
+      timestamp: new Date(t0 - 10_000).toISOString(),
+      occurredAt: new Date(t0 - 10_000),
+      receivedAt: new Date(t0 - 10_000),
+    });
+    memoryStore.addEvent({
+      id: "evt_dr_2",
+      organisationId: "org_acme_corp",
+      eventSourceId: "src_acme_auth",
+      eventSource: "auth-service",
+      eventType: "http.error.response" as never,
+      severity: "HIGH",
+      account: "anon",
+      sourceIp: "198.51.100.155",
+      httpPath: "/search?q=' UNION SELECT username FROM users--",
+      action: "ALLOWED",
+      timestamp: new Date(t0 - 5_000).toISOString(),
+      occurredAt: new Date(t0 - 5_000),
+      receivedAt: new Date(t0 - 5_000),
+    });
+  }
 
-  const alertsBeforeDryRun = memoryStore.getAlerts("org_acme_corp").length;
+  const alertsBeforeDryRun = (await getTenantAlerts("org_acme_corp")).alerts.length;
   const dryRunRes = await dryRunPost(
     new NextRequest("http://localhost/api/rules/dry-run", {
       method: "POST",
@@ -378,7 +494,7 @@ async function run() {
     })
   );
   const dryRunData = await dryRunRes.json();
-  const alertsAfterDryRun = memoryStore.getAlerts("org_acme_corp").length;
+  const alertsAfterDryRun = (await getTenantAlerts("org_acme_corp")).alerts.length;
   check(
     "Dry Run detects historical sequence match while creating 0 alerts",
     dryRunRes.status === 200 &&
@@ -421,13 +537,12 @@ async function run() {
     )
   );
   await Promise.all(concurrentPayloads);
-  const scannerAlerts = memoryStore
-    .getAlerts("org_acme_corp")
-    .filter(
-      (a) =>
-        a.detectionRule === "RULE_SCANNER_RECON_PROBING" &&
-        a.description.includes(concurrentBurstIp)
-    );
+  const scannerAlerts = (await getTenantAlerts("org_acme_corp")).alerts.filter(
+    (a) =>
+      a.detectionRule === "RULE_SCANNER_RECON_PROBING" &&
+      a.description.includes(concurrentBurstIp) &&
+      (a.status === "OPEN" || a.status === "INVESTIGATING")
+  );
   check(
     "Concurrent ingestion burst creates exactly 1 grouped scanner alert (no duplicates)",
     scannerAlerts.length === 1
@@ -575,12 +690,20 @@ async function run() {
   );
 
   // Force expiration timestamp in past and verify cleanup + idempotency
-  approvedAndRun.expiresAt = new Date(Date.now() - 60_000).toISOString();
-  // Update internal record expiresAt directly if memory mode
-  const allActions = await listResponseActions("org_acme_corp", { skipExpiry: true });
-  const targetRef = allActions.find((a) => a.id === approvedAndRun.id);
-  if (targetRef) {
-    targetRef.expiresAt = new Date(Date.now() - 60_000).toISOString();
+  const pastExpiry = new Date(Date.now() - 60_000);
+  if (dbActive) {
+    await runWithTenant("org_acme_corp", () =>
+      prisma.responseAction.update({
+        where: { id: approvedAndRun.id },
+        data: { expiresAt: pastExpiry },
+      })
+    );
+  } else {
+    const allActions = await listResponseActions("org_acme_corp", { skipExpiry: true });
+    const targetRef = allActions.find((a) => a.id === approvedAndRun.id);
+    if (targetRef) {
+      targetRef.expiresAt = pastExpiry.toISOString();
+    }
   }
   const expFirst = await expireResponseActionsBatch("org_acme_corp");
   const expSecond = await expireResponseActionsBatch("org_acme_corp");
@@ -695,10 +818,12 @@ async function run() {
   console.log("\n===============================================================================");
   console.log(`WEEK 2 SUITE SUMMARY: ${passed}/${passed + failed} assertions passed.`);
   console.log("===============================================================================");
+  await prisma.$disconnect().catch(() => {});
   if (failed > 0) process.exit(1);
 }
 
-run().catch((err) => {
+run().catch(async (err) => {
   console.error("Week 2 suite crashed:", err);
+  await prisma.$disconnect().catch(() => {});
   process.exit(1);
 });
