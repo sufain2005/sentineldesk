@@ -11,6 +11,11 @@ import { Role } from "@prisma/client";
 import { SignJWT } from "jose";
 
 import { signingKey } from "@/lib/auth/secret";
+import {
+  guardPreAuthIpRateLimit,
+  protectSentinelPublicEndpoint,
+  readBoundedJsonBody,
+} from "@/lib/firewall/self-protect";
 
 // Initial demo accounts with precomputed hashes for development / fallback
 const DEMO_ACCOUNTS = [
@@ -54,14 +59,23 @@ const DEMO_ACCOUNTS = [
 
 export async function POST(req: NextRequest) {
   try {
-    // 1. CSRF Defense Check
+    // 1. CSRF Defense Check & Cheap Early Bounded Body/IP Guard
     const csrf = verifyCsrfProtection(req);
     if (!csrf.valid) {
       return NextResponse.json({ error: csrf.reason }, { status: 403 });
     }
 
-    const body = await req.json();
-    const { email, password } = body;
+    const preIpGuard = await guardPreAuthIpRateLimit(req, "auth_login", 30);
+    if (preIpGuard) return preIpGuard;
+
+    const fwGuard = await protectSentinelPublicEndpoint(req, { allowChallengeResponse: true });
+    if (fwGuard) return fwGuard;
+
+    const bounded = await readBoundedJsonBody(req, 16 * 1024);
+    if (!bounded.ok) return bounded.response;
+    const body = bounded.data as { email?: unknown; password?: unknown };
+    const email = typeof body.email === "string" ? body.email : "";
+    const password = typeof body.password === "string" ? body.password : "";
 
     if (!email || !password) {
       return NextResponse.json(
@@ -110,6 +124,7 @@ export async function POST(req: NextRequest) {
 
       if (!user) {
         const rate = recordFailedLogin(email);
+        await protectSentinelPublicEndpoint(req, { outcomeHint: "FAILED" }).catch(() => {});
         return NextResponse.json(
           {
             error: "INVALID_CREDENTIALS",
@@ -135,6 +150,7 @@ export async function POST(req: NextRequest) {
 
       if (!isPasswordValid) {
         const rate = recordFailedLogin(email);
+        await protectSentinelPublicEndpoint(req, { outcomeHint: "FAILED" }).catch(() => {});
         return NextResponse.json(
           {
             error: "INVALID_CREDENTIALS",
@@ -236,6 +252,7 @@ export async function POST(req: NextRequest) {
 
     if (!demo || demo.passwordPlain !== password) {
       const rate = recordFailedLogin(email);
+      await protectSentinelPublicEndpoint(req, { outcomeHint: "FAILED" }).catch(() => {});
       return NextResponse.json(
         {
           error: "INVALID_CREDENTIALS",

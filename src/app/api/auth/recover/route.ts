@@ -6,6 +6,11 @@ import { prisma, isDatabaseConnected } from "@/lib/prisma";
 import { verifyCsrfProtection } from "@/lib/auth/csrf";
 import { enforceAuthIpRateLimit } from "@/lib/auth/db-rate-limit";
 import { safePublicError } from "@/lib/env";
+import {
+  guardPreAuthIpRateLimit,
+  protectSentinelPublicEndpoint,
+  readBoundedJsonBody,
+} from "@/lib/firewall/self-protect";
 
 export async function POST(req: NextRequest) {
   try {
@@ -14,13 +19,20 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: csrf.reason }, { status: 403 });
     }
 
+    const preIpGuard = await guardPreAuthIpRateLimit(req, "auth_recover", 15);
+    if (preIpGuard) return preIpGuard;
+
     const ipRate = await enforceAuthIpRateLimit(req, "recover", 10, 15 * 60 * 1000);
     if (!ipRate.allowed) {
       return NextResponse.json({ error: "Too many recovery requests." }, { status: 429 });
     }
 
-    const body = await req.json();
-    const { email } = body;
+    const fwGuard = await protectSentinelPublicEndpoint(req, { allowChallengeResponse: true });
+    if (fwGuard) return fwGuard;
+
+    const bounded = await readBoundedJsonBody(req, 8 * 1024);
+    if (!bounded.ok) return bounded.response;
+    const email = bounded.data.email;
 
     if (!email) {
       return NextResponse.json({ error: "Email is required." }, { status: 400 });

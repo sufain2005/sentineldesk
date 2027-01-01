@@ -10,6 +10,11 @@ import { prisma, isDatabaseConnected } from "@/lib/prisma";
 import { Role } from "@prisma/client";
 
 import { signingKey } from "@/lib/auth/secret";
+import {
+  guardPreAuthIpRateLimit,
+  protectSentinelPublicEndpoint,
+  readBoundedJsonBody,
+} from "@/lib/firewall/self-protect";
 
 const usedChallenges = new Set<string>();
 
@@ -20,13 +25,21 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: csrf.reason }, { status: 403 });
     }
 
+    const preIpGuard = await guardPreAuthIpRateLimit(req, "auth_mfa", 25);
+    if (preIpGuard) return preIpGuard;
+
     const ipRate = await enforceAuthIpRateLimit(req, "mfa", 15, 15 * 60 * 1000);
     if (!ipRate.allowed) {
       return NextResponse.json({ error: "Too many MFA verification attempts." }, { status: 429 });
     }
 
-    const body = await req.json();
-    const { tempToken, code } = body;
+    const fwGuard = await protectSentinelPublicEndpoint(req, { allowChallengeResponse: false });
+    if (fwGuard) return fwGuard;
+
+    const bounded = await readBoundedJsonBody(req, 8 * 1024);
+    if (!bounded.ok) return bounded.response;
+    const tempToken = typeof bounded.data.tempToken === "string" ? bounded.data.tempToken : "";
+    const code = typeof bounded.data.code === "string" ? bounded.data.code : "";
 
     if (!tempToken || !code) {
       return NextResponse.json(
@@ -79,6 +92,7 @@ export async function POST(req: NextRequest) {
     // Validate TOTP code
     const isCodeValid = Boolean(secret) && verifyTotpCode(secret, code);
     if (!isCodeValid) {
+      await protectSentinelPublicEndpoint(req, { outcomeHint: "FAILED" }).catch(() => {});
       return NextResponse.json(
         { error: "INVALID_MFA_CODE", message: "Incorrect 6-digit MFA code. Please check your authenticator app." },
         { status: 401 }

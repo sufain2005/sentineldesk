@@ -42,6 +42,9 @@ export function OrganisationProvider({ children }: { children: React.ReactNode }
   const [isSimulatingUnauthorized, setSimulatingUnauthorized] = useState(false);
 
   useEffect(() => {
+    if (pathname === "/fw/challenge" || pathname?.startsWith("/fw/challenge/")) {
+      return;
+    }
     async function syncSession() {
       try {
         const res = await fetch("/api/auth/me", { cache: "no-store" });

@@ -1,4 +1,80 @@
+import {
+  buildChallengeRedirectUrl,
+  extractPassTokenFromInputs,
+  verifyPassTokenOffline,
+} from "./gate-challenge";
+
+export * from "./gate-challenge";
+
 export type EventOutcome = "ALLOWED" | "BLOCKED" | "ALERTED";
+
+export type GateAction = "allow" | "challenge" | "block" | "tarpit";
+
+export type GateRawAction =
+  | "allow"
+  | "log"
+  | "challenge"
+  | "tarpit"
+  | "rate_limit"
+  | "block"
+  | "drop_fast"
+  | "decoy";
+
+export interface GateHeadersSubset {
+  accept?: string;
+  acceptLanguage?: string;
+  contentType?: string;
+  secFetchSite?: string;
+  refererHost?: string;
+}
+
+export interface GateRequestLike {
+  ip?: string;
+  ua?: string;
+  userAgent?: string;
+  path?: string;
+  method?: string;
+  url?: string;
+  nextUrl?: { pathname: string; search: string };
+  headers?:
+    | { get(name: string): string | null }
+    | Record<string, string | string[] | undefined>;
+  cookies?: { get(name: string): { value: string } | undefined };
+  socket?: { remoteAddress?: string };
+  headersSubset?: GateHeadersSubset;
+  challengeToken?: string;
+  challengeTokenStatus?: "NONE" | "PASSED" | "FAILED";
+  outcomeHint?: "SUCCESS" | "FAILED";
+  account?: string;
+  includeDecoy?: boolean;
+  returnUrl?: string;
+}
+
+export interface GateDecision {
+  action: GateAction;
+  rawAction: GateRawAction;
+  mode: "MONITOR" | "ENFORCE" | "FAIL_OPEN";
+  failOpen: boolean;
+  cached: boolean;
+  passVerified: boolean;
+  passTokenPresent: boolean;
+  passTokenSource: "query" | "header" | "cookie" | "explicit" | null;
+  retryAfter: number | null;
+  tarpitDelayMs: number | null;
+  challengeId: string | null;
+  challengeToken: string | null;
+  challengeUrl: string | null;
+  redirectUrl: string | null;
+  decoyPayload?: {
+    status: number;
+    contentType: string;
+    headers: Record<string, string>;
+    body: string;
+    canaryKeyPrefix: string;
+  } | null;
+  decisionId: string | null;
+  reasonCodes: string[];
+}
 
 export interface SentinelEventInput {
   type: string;
@@ -17,6 +93,10 @@ export interface SentinelClientConfig {
   sentinelUrl?: string;
   apiKey?: string;
   timeoutMs?: number;
+  gateTimeoutMs?: number;
+  challengeTimeoutMs?: number;
+  decisionCacheTtlMs?: number;
+  passSecret?: string;
   maxRetries?: number;
   batchSize?: number;
   hashUserId?: boolean;
@@ -54,10 +134,91 @@ function randomId(): string {
   return `evt_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
+function fnv1aHex(value: string): string {
+  let h1 = 0x811c9dc5;
+  for (let i = 0; i < value.length; i++) {
+    h1 ^= value.charCodeAt(i);
+    h1 = Math.imul(h1, 0x01000193);
+  }
+  return (h1 >>> 0).toString(16).padStart(8, "0");
+}
+
+function readHeaderValue(
+  headers: GateRequestLike["headers"],
+  name: string
+): string | null {
+  if (!headers) return null;
+  if (typeof (headers as { get?: unknown }).get === "function") {
+    return (headers as { get(name: string): string | null }).get(name);
+  }
+  const rec = headers as Record<string, string | string[] | undefined>;
+  const val = rec[name.toLowerCase()] ?? rec[name];
+  if (Array.isArray(val)) return val[0] ?? null;
+  return typeof val === "string" ? val : null;
+}
+
+function extractPathFromGateReq(req: GateRequestLike): {
+  path: string;
+  querySearch: string;
+  fullUrl?: string;
+} {
+  if (req.nextUrl) {
+    return {
+      path: `${req.nextUrl.pathname}${req.nextUrl.search || ""}`,
+      querySearch: req.nextUrl.search || "",
+    };
+  }
+  if (req.url) {
+    try {
+      const parsed = req.url.startsWith("http")
+        ? new URL(req.url)
+        : new URL(req.url, "http://localhost");
+      return {
+        path: `${parsed.pathname}${parsed.search}`,
+        querySearch: parsed.search,
+        fullUrl: req.url.startsWith("http") ? req.url : undefined,
+      };
+    } catch {
+      const qIdx = req.url.indexOf("?");
+      return {
+        path: req.url,
+        querySearch: qIdx >= 0 ? req.url.slice(qIdx) : "",
+      };
+    }
+  }
+  const rawPath = req.path || "/";
+  const qIdx = rawPath.indexOf("?");
+  return {
+    path: rawPath,
+    querySearch: qIdx >= 0 ? rawPath.slice(qIdx) : "",
+  };
+}
+
+function mapRawToCoarseGateAction(raw: GateRawAction): GateAction {
+  switch (raw) {
+    case "challenge":
+      return "challenge";
+    case "tarpit":
+      return "tarpit";
+    case "block":
+    case "rate_limit":
+    case "drop_fast":
+      return "block";
+    case "allow":
+    case "log":
+    case "decoy":
+    default:
+      return "allow";
+  }
+}
+
 export class SentinelClient {
   private readonly baseUrl: string;
   private readonly apiKey: string;
   private readonly timeoutMs: number;
+  private readonly gateTimeoutMs: number;
+  private readonly decisionCacheTtlMs: number;
+  private readonly passSecret?: string;
   private readonly maxRetries: number;
   private readonly batchSize: number;
   private readonly hashUserId: boolean;
@@ -65,6 +226,7 @@ export class SentinelClient {
   private queue: SentinelEventInput[] = [];
   private blocklistCache: Set<string> = new Set();
   private blocklistCacheExpiresAt = 0;
+  private decisionCache: Map<string, { expiresAt: number; decision: GateDecision }> = new Map();
 
   constructor(config: SentinelClientConfig = {}) {
     if (typeof window !== "undefined") {
@@ -73,6 +235,12 @@ export class SentinelClient {
     this.baseUrl = (config.sentinelUrl || process.env.SENTINEL_URL || "").replace(/\/+$/, "");
     this.apiKey = config.apiKey || process.env.SENTINEL_KEY || "";
     this.timeoutMs = config.timeoutMs ?? 1500;
+    this.gateTimeoutMs = Math.max(100, Math.min(30_000, config.gateTimeoutMs ?? 1000));
+    this.decisionCacheTtlMs = Math.max(
+      30_000,
+      Math.min(60_000, config.decisionCacheTtlMs ?? 45_000)
+    );
+    this.passSecret = config.passSecret;
     this.maxRetries = config.maxRetries ?? 2;
     this.batchSize = config.batchSize ?? 10;
     this.hashUserId = config.hashUserId ?? true;
@@ -281,21 +449,299 @@ export class SentinelClient {
       return false;
     }
   }
+
+  /**
+   * Adaptive firewall gate helper: calls POST /api/firewall/decide with a strict <= 1 s timeout,
+   * caches decisions briefly (30–60 s), verifies pass tokens (URL/header/cookie), fails open
+   * on network/timeout/5xx errors, and never logs API keys or request secrets.
+   */
+  async gate(
+    request: GateRequestLike,
+    options: { bypassCache?: boolean; returnUrl?: string } = {}
+  ): Promise<GateDecision> {
+    const xff = readHeaderValue(request.headers, "x-forwarded-for");
+    const ip = (
+      request.ip ||
+      (xff ? xff.split(",")[0].trim() : "") ||
+      request.socket?.remoteAddress ||
+      "127.0.0.1"
+    ).trim();
+    const ua = (
+      request.ua ||
+      request.userAgent ||
+      readHeaderValue(request.headers, "user-agent") ||
+      ""
+    ).slice(0, 512);
+    const method = (request.method || "GET").toUpperCase().slice(0, 12);
+    const { path, querySearch, fullUrl } = extractPathFromGateReq(request);
+    const cleanPath = path.slice(0, 512) || "/";
+
+    const extractedPass = extractPassTokenFromInputs({
+      querySearch,
+      xSentinelPassHeader: readHeaderValue(request.headers, "x-sentinel-pass"),
+      cookieHeader: readHeaderValue(request.headers, "cookie"),
+      cookieDirectValue: request.cookies?.get("sentinel_fw_pass")?.value ?? null,
+    });
+    const passToken = request.challengeToken?.trim() || extractedPass.token || undefined;
+    const passSource = request.challengeToken?.trim() ? "explicit" : extractedPass.source;
+
+    const makeFailOpen = (passVerified = false): GateDecision => ({
+      action: "allow",
+      rawAction: "allow",
+      mode: "FAIL_OPEN",
+      failOpen: true,
+      cached: false,
+      passVerified,
+      passTokenPresent: Boolean(passToken),
+      passTokenSource: passSource,
+      retryAfter: null,
+      tarpitDelayMs: null,
+      challengeId: null,
+      challengeToken: null,
+      challengeUrl: null,
+      redirectUrl: null,
+      decoyPayload: null,
+      decisionId: null,
+      reasonCodes: ["FAIL_OPEN"],
+    });
+
+    // Never transmit secrets if URL carries ?fw_pass=; strip fw_pass from logged/inspected path
+    const pathWithoutPass = cleanPath.replace(/([?&])fw_pass=[^&]*&?/g, "$1").replace(/[?&]$/, "") || "/";
+    const pathOnly = pathWithoutPass.split("?")[0];
+    const cacheKey = [
+      ip.toLowerCase(),
+      fnv1aHex(ua),
+      method,
+      pathOnly,
+      request.includeDecoy ? "d1" : "d0",
+      passToken ? fnv1aHex(passToken) : "nopass",
+    ].join("|");
+
+    const now = Date.now();
+    if (!options.bypassCache) {
+      const hit = this.decisionCache.get(cacheKey);
+      if (hit && now < hit.expiresAt) {
+        return { ...hit.decision, cached: true };
+      }
+      if (hit) {
+        this.decisionCache.delete(cacheKey);
+      }
+    }
+
+    if (!this.baseUrl || !this.apiKey) {
+      if (passToken && this.passSecret) {
+        const offline = await verifyPassTokenOffline({
+          passToken,
+          secret: this.passSecret,
+          ip,
+          ua,
+        });
+        return makeFailOpen(offline.valid);
+      }
+      return makeFailOpen(false);
+    }
+
+    let refererHost = request.headersSubset?.refererHost;
+    if (!refererHost) {
+      const rawRef = readHeaderValue(request.headers, "referer");
+      if (rawRef) {
+        try {
+          refererHost = new URL(rawRef).host.slice(0, 128);
+        } catch {
+          // Ignore malformed referer
+        }
+      }
+    }
+
+    const headersSubset: GateHeadersSubset = {
+      ...(request.headersSubset || {}),
+      ...(readHeaderValue(request.headers, "accept")
+        ? { accept: readHeaderValue(request.headers, "accept")!.slice(0, 128) }
+        : {}),
+      ...(readHeaderValue(request.headers, "accept-language")
+        ? { acceptLanguage: readHeaderValue(request.headers, "accept-language")!.slice(0, 64) }
+        : {}),
+      ...(readHeaderValue(request.headers, "content-type")
+        ? { contentType: readHeaderValue(request.headers, "content-type")!.slice(0, 64) }
+        : {}),
+      ...(readHeaderValue(request.headers, "sec-fetch-site")
+        ? { secFetchSite: readHeaderValue(request.headers, "sec-fetch-site")!.slice(0, 32) }
+        : {}),
+      ...(refererHost ? { refererHost } : {}),
+    };
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.gateTimeoutMs);
+
+    try {
+      const res = await fetch(`${this.baseUrl}/api/firewall/decide`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${this.apiKey}`,
+        },
+        body: JSON.stringify({
+          ip,
+          ua,
+          path: pathWithoutPass,
+          method,
+          headersSubset,
+          challengeTokenStatus: request.challengeTokenStatus ?? "NONE",
+          ...(passToken ? { challengeToken: passToken } : {}),
+          ...(request.outcomeHint ? { outcomeHint: request.outcomeHint } : {}),
+          ...(request.account ? { account: maskOrHashUserId(request.account, true) } : {}),
+          ...(request.includeDecoy ? { includeDecoy: true } : {}),
+        }),
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+
+      if (!res.ok) {
+        return makeFailOpen(false);
+      }
+
+      const data = (await res.json().catch(() => null)) as
+        | {
+            success?: boolean;
+            action?: GateRawAction;
+            mode?: "MONITOR" | "ENFORCE";
+            reasonCodes?: string[];
+            retryAfter?: number | null;
+            tarpitDelayMs?: number | null;
+            challengeId?: string | null;
+            challengeToken?: string | null;
+            challengeUrl?: string | null;
+            decoyPayload?: GateDecision["decoyPayload"];
+            decisionId?: string | null;
+          }
+        | null;
+
+      if (!data || !data.success || !data.action) {
+        return makeFailOpen(false);
+      }
+
+      const rawAction = data.action;
+      const coarseAction = mapRawToCoarseGateAction(rawAction);
+      const returnUrl = options.returnUrl || request.returnUrl || fullUrl || pathWithoutPass;
+      const redirectUrl =
+        coarseAction === "challenge"
+          ? buildChallengeRedirectUrl({
+              sentinelUrl: this.baseUrl,
+              challengeUrl: data.challengeUrl,
+              challengeToken: data.challengeToken,
+              returnUrl,
+            })
+          : null;
+
+      const decision: GateDecision = {
+        action: coarseAction,
+        rawAction,
+        mode: data.mode || "ENFORCE",
+        failOpen: false,
+        cached: false,
+        passVerified: Boolean(passToken && coarseAction === "allow"),
+        passTokenPresent: Boolean(passToken),
+        passTokenSource: passSource,
+        retryAfter: data.retryAfter ?? null,
+        tarpitDelayMs: data.tarpitDelayMs ?? null,
+        challengeId: data.challengeId ?? null,
+        challengeToken: data.challengeToken ?? null,
+        challengeUrl: data.challengeUrl ?? null,
+        redirectUrl,
+        decoyPayload: data.decoyPayload ?? null,
+        decisionId: data.decisionId ?? null,
+        reasonCodes: Array.isArray(data.reasonCodes) ? data.reasonCodes : [],
+      };
+
+      // Cache decisions for 30-60s while preserving strict memory bounds
+      if (this.decisionCache.size >= 5000) {
+        const oldestKey = this.decisionCache.keys().next().value;
+        if (oldestKey) this.decisionCache.delete(oldestKey);
+      }
+      this.decisionCache.set(cacheKey, {
+        expiresAt: Date.now() + this.decisionCacheTtlMs,
+        decision,
+      });
+
+      return decision;
+    } catch {
+      clearTimeout(timer);
+      return makeFailOpen(false);
+    }
+  }
+
+  /**
+   * Verifies a visitor's firewall pass token (either offline via shared passSecret
+   * or live against Sentinel Desk /api/firewall/decide with fail-open safety).
+   */
+  async verifyPassToken(
+    passToken: string,
+    context: { ip: string; ua?: string; path?: string; method?: string }
+  ): Promise<{ valid: boolean; action: GateAction; failOpen: boolean }> {
+    if (!passToken || !passToken.trim()) {
+      return { valid: false, action: "challenge", failOpen: false };
+    }
+    if (this.passSecret) {
+      const offline = await verifyPassTokenOffline({
+        passToken: passToken.trim(),
+        secret: this.passSecret,
+        ip: context.ip,
+        ua: context.ua || "",
+      });
+      if (offline.valid) {
+        return { valid: true, action: "allow", failOpen: false };
+      }
+    }
+    const decision = await this.gate(
+      {
+        ip: context.ip,
+        ua: context.ua || "",
+        path: context.path || "/",
+        method: context.method || "GET",
+        challengeToken: passToken.trim(),
+      },
+      { bypassCache: true }
+    );
+    return {
+      valid: decision.passVerified || decision.failOpen,
+      action: decision.action,
+      failOpen: decision.failOpen,
+    };
+  }
+
+  clearGateCache(): void {
+    this.decisionCache.clear();
+  }
 }
 
 const sharedBlocklistClients = new Map<string, SentinelClient>();
+
+function getSharedClient(config?: SentinelClientConfig): SentinelClient {
+  const url = (config?.sentinelUrl || process.env.SENTINEL_URL || "default").replace(/\/+$/, "");
+  const keyHash = config?.apiKey ? fnv1aHex(config.apiKey) : "env";
+  const secretHash = config?.passSecret ? fnv1aHex(config.passSecret) : "nop";
+  const key = `${url}|${keyHash}|${config?.gateTimeoutMs ?? 1000}|${config?.decisionCacheTtlMs ?? 45000}|${secretHash}`;
+  let client = sharedBlocklistClients.get(key);
+  if (!client) {
+    client = new SentinelClient(config);
+    sharedBlocklistClients.set(key, client);
+  }
+  return client;
+}
+
+export async function gate(
+  request: GateRequestLike,
+  config?: SentinelClientConfig,
+  options?: { bypassCache?: boolean; returnUrl?: string }
+): Promise<GateDecision> {
+  return getSharedClient(config).gate(request, options);
+}
 
 export async function isBlocked(
   ip: string,
   config?: SentinelClientConfig
 ): Promise<boolean> {
-  const key = (config?.sentinelUrl || process.env.SENTINEL_URL || "default").replace(/\/+$/, "");
-  let client = sharedBlocklistClients.get(key);
-  if (!client || config?.apiKey) {
-    client = new SentinelClient(config);
-    sharedBlocklistClients.set(key, client);
-  }
-  return client.isBlocked(ip);
+  return getSharedClient(config).isBlocked(ip);
 }
 
 export async function sendEvent(

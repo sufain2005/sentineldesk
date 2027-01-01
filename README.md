@@ -160,3 +160,21 @@ npm start
   - `GET / POST / PATCH /api/responses`, `GET / PATCH /api/responses/settings`
 
 See **[docs/DEPLOY_VERCEL.md](file:///d:/sentineldesk/docs/DEPLOY_VERCEL.md)** for full Neon/Supabase Vercel deployment instructions.
+
+### Adaptive Firewall Routes & Simulation Commands
+
+See **[docs/FIREWALL.md](file:///d:/sentineldesk/docs/FIREWALL.md)** for firewall scoring thresholds, Monitor-to-Enforce rollout steps, allowlisting, and emergency kill-switch usage.
+
+| Route | Auth / Scope | Purpose |
+| --- | --- | --- |
+| `GET /firewall` | Verified Session (All roles view; Admin Sudo edits) | Firewall decisions history, analytics charts, per-IP timeline & controls |
+| `GET /fw/challenge` | Public Visitor (`challengeId` HMAC-bound) | Browser PoW, logic puzzle, timing & accessible challenge verification UI |
+| `POST /api/firewall/decide` | Bearer Ingestion Key (`snt_ingest_...`) | Sub-150ms score evaluation, escalation ladder & async decision persistence |
+| `GET /api/firewall/challenge` | Public (`30/min` IP cap + pre-auth drop-fast) | Fetch challenge prompt payload bound to caller IP + UA |
+| `POST /api/firewall/challenge/verify` | Public (`30/min` IP cap + pre-auth drop-fast) | Verify puzzle response & mint HMAC IP+UA-bound pass cookie/token |
+| `POST /api/firewall/tarpit` | Bearer Ingestion Key | Execute concurrency-capped `<= 3s` tarpit delay with `429` fallback |
+| `GET/POST /api/firewall/decoy` | Bearer Ingestion Key | Serve safe fake recon traps & hashed canary credentials |
+| `GET/PATCH /api/firewall/policy` | Session (`PATCH`: Admin + Sudo + CSRF) | Read/update mode (`MONITOR`/`ENFORCE`), kill switch, thresholds & retention |
+| `GET /api/firewall/history` | Session (Tenant-scoped) | Filtered firewall decisions, analytics, top offenders & IP timeline |
+| `POST /api/firewall/actions` | Session (Admin + Sudo + CSRF) | Manual block/unblock, allowlist edits & permanent block recommendation review |
+| `GET /api/firewall/export` | Session (`export:events` + Audit Log) | Formula-injection-safe CSV export of firewall decisions |

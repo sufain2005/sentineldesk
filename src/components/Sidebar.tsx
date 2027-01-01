@@ -20,6 +20,7 @@ import {
   Search,
   GitMerge,
   Zap,
+  ShieldAlert,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useOrganisation } from "@/components/OrganisationProvider";
@@ -83,6 +84,12 @@ const NAV_ITEMS = [
     name: "IP Intelligence",
     href: "/ip-intel",
     icon: Globe,
+    badge: null,
+  },
+  {
+    name: "Adaptive Firewall",
+    href: "/firewall",
+    icon: ShieldAlert,
     badge: null,
   },
   {

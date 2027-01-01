@@ -11,6 +11,7 @@ import {
 } from "@/lib/incidents/lifecycle";
 import { verifyServerTenantMembership, TenantAccessDeniedError } from "@/lib/tenant/context";
 import { enrichIpWithCache } from "@/lib/enrichment/provider";
+import { getLinkedFirewallDecisionsForAlert } from "@/lib/firewall/history";
 import { AlertStatus, Severity, ResolutionReason } from "@/types/security";
 
 export const dynamic = "force-dynamic";
@@ -109,7 +110,23 @@ async function handleGET(req: NextRequest, { params }: RouteContext) {
         ),
       };
 
-      return NextResponse.json({ success: true, alert: formatted });
+      const alertIpHints: string[] = [];
+      if (alert.account.startsWith("ip:")) alertIpHints.push(alert.account.slice(3));
+      const descIps = alert.description.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g) || [];
+      for (const ipMatch of descIps) alertIpHints.push(ipMatch);
+      for (const ev of alert.events) {
+        if (ev.sourceIp) alertIpHints.push(ev.sourceIp);
+      }
+      const linkedFirewallDecisions = await getLinkedFirewallDecisionsForAlert(
+        orgId,
+        alertId,
+        alertIpHints
+      ).catch(() => []);
+
+      return NextResponse.json({
+        success: true,
+        alert: { ...formatted, linkedFirewallDecisions },
+      });
     }
 
     // Memory Store lookup
@@ -133,9 +150,22 @@ async function handleGET(req: NextRequest, { params }: RouteContext) {
       })
     );
 
+    const memIpHints: string[] = [];
+    if (memAlert.account.startsWith("ip:")) memIpHints.push(memAlert.account.slice(3));
+    const memDescIps = memAlert.description.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g) || [];
+    for (const ipMatch of memDescIps) memIpHints.push(ipMatch);
+    for (const ev of enrichedEvents) {
+      if (ev.sourceIp) memIpHints.push(ev.sourceIp);
+    }
+    const linkedFirewallDecisions = await getLinkedFirewallDecisionsForAlert(
+      orgId,
+      alertId,
+      memIpHints
+    ).catch(() => []);
+
     return NextResponse.json({
       success: true,
-      alert: { ...memAlert, events: enrichedEvents },
+      alert: { ...memAlert, events: enrichedEvents, linkedFirewallDecisions },
     });
   } catch (error) {
     if (error instanceof TenantAccessDeniedError) {

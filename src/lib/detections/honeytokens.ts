@@ -53,7 +53,7 @@ export async function listHoneytokens(organisationId: string): Promise<Honeytoke
 
 export async function createHoneytoken(params: {
   organisationId: string;
-  userId: string;
+  userId?: string | null;
   userName: string;
   type: HoneytokenType;
   label: string;
@@ -94,7 +94,7 @@ export async function createHoneytoken(params: {
         keyHash,
         keyPrefix,
         routePath,
-        createdById: userId,
+        createdById: userId ?? null,
       },
     });
     record = {
@@ -119,7 +119,7 @@ export async function createHoneytoken(params: {
       keyHash,
       keyPrefix,
       routePath,
-      createdById: userId,
+      createdById: userId ?? null,
       createdAt: new Date().toISOString(),
     };
     const list = memoryHoneytokens.get(organisationId) || [];
@@ -129,7 +129,7 @@ export async function createHoneytoken(params: {
 
   await recordAuditEvent({
     organisationId,
-    userId,
+    userId: userId ?? null,
     userName,
     action: "HONEYTOKEN_CREATED",
     targetType: "HONEYTOKEN",
@@ -173,6 +173,17 @@ export async function deleteHoneytoken(params: {
     });
   }
   return deleted;
+}
+
+export function findHoneytokenByKeyHashAcrossMemory(keyHash: string): HoneytokenRecord | null {
+  for (const list of Array.from(memoryHoneytokens.values())) {
+    for (const token of list) {
+      if (token.type === "API_KEY" && token.keyHash === keyHash) {
+        return token;
+      }
+    }
+  }
+  return null;
 }
 
 export function resetHoneytokensForTesting(): void {

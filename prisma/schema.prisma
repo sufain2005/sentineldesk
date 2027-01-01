@@ -62,6 +62,10 @@ model Organisation {
   correlationRules       CorrelationRule[]
   responseActions        ResponseAction[]
   responseSettings       ResponseSettings?
+  firewallPolicy         FirewallPolicy?
+  firewallDecisions      FirewallDecision[]
+  clientReputations      ClientReputation[]
+  firewallChallenges     FirewallChallenge[]
 
   @@index([slug])
 }
@@ -515,4 +519,112 @@ model ResponseSettings {
   updatedAt             DateTime @updatedAt
 
   organisation          Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+}
+
+// -------------------------------------------------------------
+// ADAPTIVE FIREWALL ENGINE (PHASE 1)
+// -------------------------------------------------------------
+
+model FirewallPolicy {
+  id                    String   @id @default(cuid())
+  organisationId        String   @unique
+  mode                  String   @default("MONITOR") // "MONITOR" | "ENFORCE"
+  killSwitchEnabled     Boolean  @default(false)
+  retentionDays         Int      @default(30)
+  maxBlockDurationHours Int      @default(24)
+  tarpitMaxConcurrency  Int      @default(10)
+  tarpitDelayMs         Int      @default(1500)
+  puzzleDifficulty      Int      @default(4)
+  decayHalfLifeMinutes  Int      @default(60)
+  thresholds            Json     // Escalation ladder thresholds
+  signalWeights         Json     // Per-reason-code score weights
+  updatedById           String?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  organisation          Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+}
+
+model ClientReputation {
+  id                        String    @id @default(cuid())
+  organisationId            String
+  ipAddress                 String
+  fingerprint               String
+  uaHash                    String
+  score                     Float     @default(0)
+  totalRequests             Int       @default(0)
+  failedRequests            Int       @default(0)
+  failedChallenges          Int       @default(0)
+  passedChallenges          Int       @default(0)
+  escalationCount           Int       @default(0)
+  blockedUntil              DateTime?
+  permanentBlockRecommended Boolean   @default(false)
+  permanentBlockStatus      String    @default("NONE") // "NONE" | "PENDING_APPROVAL" | "APPROVED" | "REJECTED"
+  lastAction                String    @default("ALLOW")
+  lastReasonCodes           Json?
+  firstSeenAt               DateTime  @default(now())
+  lastSeenAt                DateTime  @default(now())
+  updatedAt                 DateTime  @updatedAt
+
+  organisation              Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@unique([organisationId, ipAddress, fingerprint])
+  @@index([organisationId, ipAddress])
+  @@index([organisationId, score(sort: Desc)])
+  @@index([organisationId, blockedUntil])
+}
+
+model FirewallDecision {
+  id            String    @id @default(cuid())
+  organisationId String
+  eventSourceId String?
+  ipAddress     String
+  uaHash        String
+  path          String
+  method        String
+  reasonCodes   Json      // Detailed [{ code, weight, detail }] for SOC history UI
+  scoreBefore   Float
+  scoreAfter    Float
+  action        String    // "ALLOW" | "LOG" | "CHALLENGE" | "TARPIT" | "RATE_LIMIT" | "BLOCK_TEMP" | "BLOCK_PERM_RECOMMENDED"
+  policyMode    String    // "MONITOR" | "ENFORCE"
+  outcome       String    // "ALLOWED" | "MONITORED" | "CHALLENGED" | "TARPITTED" | "RATE_LIMITED" | "BLOCKED" | "RECOMMENDED"
+  challengeId   String?
+  retryAfterSec Int?
+  expiresAt     DateTime?
+  alertId       String?
+  decidedAt     DateTime  @default(now())
+
+  organisation  Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@index([organisationId, decidedAt(sort: Desc)])
+  @@index([organisationId, ipAddress, decidedAt(sort: Desc)])
+  @@index([organisationId, action])
+  @@index([expiresAt])
+}
+
+model FirewallChallenge {
+  id            String    @id @default(cuid())
+  organisationId String
+  ipAddress     String
+  uaHash        String
+  bindingHash   String
+  challengeType String    // "POW" | "LOGIC" | "TIMING"
+  difficulty    Int       @default(4)
+  salt          String
+  promptText    String
+  altPromptText String
+  answerHash    String    // "primaryHash|altHash"
+  minSolveMs    Int       @default(500)
+  attempts      Int       @default(0)
+  maxAttempts   Int       @default(3)
+  cooldownUntil DateTime?
+  issuedAt      DateTime  @default(now())
+  expiresAt     DateTime
+  usedAt        DateTime?
+  passed        Boolean   @default(false)
+
+  organisation  Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@index([organisationId, expiresAt])
+  @@index([organisationId, bindingHash, issuedAt(sort: Desc)])
 }

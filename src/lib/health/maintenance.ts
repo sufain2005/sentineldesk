@@ -4,6 +4,7 @@ import { retryNotificationDelivery } from "@/lib/notifications/dispatcher";
 import { getStateStore } from "@/lib/storage/state-store";
 import { recordAuditEvent } from "@/lib/audit/tamper-evident";
 import { expireResponseActionsBatch } from "@/lib/response/actions";
+import { cleanupFirewallRetentionBatch } from "@/lib/firewall/history";
 
 export interface MaintenanceSummary {
   success: boolean;
@@ -30,6 +31,9 @@ export async function runMaintenanceJob(): Promise<MaintenanceSummary> {
 
   if (!dbConnected) {
     expiredRecordsCleaned += await expireResponseActionsBatch().catch(() => 0);
+    for (const memOrgId of ["org_acme_corp", "org_cybershield"]) {
+      expiredRecordsCleaned += await cleanupFirewallRetentionBatch(memOrgId, now).catch(() => 0);
+    }
     return {
       success: true,
       mode: "memory",
@@ -120,6 +124,7 @@ export async function runMaintenanceJob(): Promise<MaintenanceSummary> {
       }
 
       expiredRecordsCleaned += await expireResponseActionsBatch(org.id).catch(() => 0);
+      expiredRecordsCleaned += await cleanupFirewallRetentionBatch(org.id, now).catch(() => 0);
     });
   }
 

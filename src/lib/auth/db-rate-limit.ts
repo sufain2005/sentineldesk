@@ -35,24 +35,43 @@ export async function consumeRateLimitBucket(params: {
 
   if (dbConnected) {
     const expiresAt = new Date(nowMs + windowMs);
-    const rows = await prisma.$queryRaw<Array<{ count: number; expiresAt: Date }>>`
-      INSERT INTO "RateLimitBucket" ("key", "count", "windowStart", "expiresAt")
-      VALUES (${key}, ${units}, ${now}, ${expiresAt})
-      ON CONFLICT ("key") DO UPDATE SET
-        "count" = CASE
-          WHEN "RateLimitBucket"."expiresAt" <= ${now} THEN ${units}
-          ELSE "RateLimitBucket"."count" + ${units}
-        END,
-        "windowStart" = CASE
-          WHEN "RateLimitBucket"."expiresAt" <= ${now} THEN ${now}
-          ELSE "RateLimitBucket"."windowStart"
-        END,
-        "expiresAt" = CASE
-          WHEN "RateLimitBucket"."expiresAt" <= ${now} THEN ${expiresAt}
-          ELSE "RateLimitBucket"."expiresAt"
-        END
-      RETURNING "count", "expiresAt"
-    `;
+    const runUpsert = () =>
+      prisma.$queryRaw<Array<{ count: number; expiresAt: Date }>>`
+        INSERT INTO "RateLimitBucket" ("key", "count", "windowStart", "expiresAt")
+        VALUES (${key}, ${units}, ${now}, ${expiresAt})
+        ON CONFLICT ("key") DO UPDATE SET
+          "count" = CASE
+            WHEN "RateLimitBucket"."expiresAt" <= ${now} THEN ${units}
+            ELSE "RateLimitBucket"."count" + ${units}
+          END,
+          "windowStart" = CASE
+            WHEN "RateLimitBucket"."expiresAt" <= ${now} THEN ${now}
+            ELSE "RateLimitBucket"."windowStart"
+          END,
+          "expiresAt" = CASE
+            WHEN "RateLimitBucket"."expiresAt" <= ${now} THEN ${expiresAt}
+            ELSE "RateLimitBucket"."expiresAt"
+          END
+        RETURNING "count", "expiresAt"
+      `;
+
+    let rows: Array<{ count: number; expiresAt: Date }>;
+    try {
+      rows = await runUpsert();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (
+        msg.includes("closed the connection") ||
+        msg.includes("10054") ||
+        msg.includes("ConnectionReset") ||
+        msg.includes("P1017") ||
+        msg.includes("ECONNRESET")
+      ) {
+        rows = await runUpsert();
+      } else {
+        throw err;
+      }
+    }
 
     const row = rows[0];
     const nextCount = Number(row?.count ?? units);

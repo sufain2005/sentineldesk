@@ -40,6 +40,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const { guardPreAuthIpRateLimit, recordInvalidAuthAttempt, checkPreAuthDropFastOnly } =
+      await import("@/lib/firewall/self-protect");
+    const preAuthGuard = await guardPreAuthIpRateLimit(req, "events_batch", 120);
+    if (preAuthGuard) return preAuthGuard;
+
     const authHeader = req.headers.get("authorization");
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
       recordIngestionFailure("org_acme_corp", "401");
@@ -50,6 +55,16 @@ export async function POST(req: NextRequest) {
     }
 
     const bearerToken = authHeader.substring(7).trim();
+    if (!bearerToken || bearerToken.length > 256) {
+      recordIngestionFailure("org_acme_corp", "401");
+      const cooldownRes = await recordInvalidAuthAttempt(req, "events_batch", 25);
+      if (cooldownRes) return cooldownRes;
+      return NextResponse.json(
+        { error: "INVALID_INGESTION_CREDENTIAL", message: "Ingestion token is invalid, expired, or revoked." },
+        { status: 401 }
+      );
+    }
+
     let source;
     try {
       source = await verifyIngestionToken(bearerToken);
@@ -58,11 +73,16 @@ export async function POST(req: NextRequest) {
     }
     if (!source) {
       recordIngestionFailure("org_acme_corp", "401");
+      const cooldownRes = await recordInvalidAuthAttempt(req, "events_batch", 25);
+      if (cooldownRes) return cooldownRes;
       return NextResponse.json(
         { error: "INVALID_INGESTION_CREDENTIAL", message: "Ingestion token is invalid, expired, or revoked." },
         { status: 401 }
       );
     }
+
+    const callerDropRes = await checkPreAuthDropFastOnly(req, source.organisationId);
+    if (callerDropRes) return callerDropRes;
 
     return await runWithTenant(source.organisationId, async () => {
 

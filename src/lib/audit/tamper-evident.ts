@@ -12,7 +12,7 @@ export interface CreateAuditRecordParams {
   userId?: string | null;
   userName?: string | null;
   action: AuditAction;
-  targetType: "ALERT" | "USER" | "EVENT_SOURCE" | "DETECTION_RULE" | "EXPORT" | "ORGANISATION" | "NOTIFICATION" | "HONEYTOKEN" | "IP_LIST" | "RESPONSE_ACTION" | "CORRELATION_RULE";
+  targetType: "ALERT" | "USER" | "EVENT_SOURCE" | "DETECTION_RULE" | "EXPORT" | "ORGANISATION" | "NOTIFICATION" | "HONEYTOKEN" | "IP_LIST" | "RESPONSE_ACTION" | "CORRELATION_RULE" | "FIREWALL_POLICY" | "FIREWALL_DECISION" | "CLIENT_REPUTATION" | "FIREWALL_CHALLENGE";
   targetId: string;
   details?: Record<string, unknown>;
   ipAddress?: string | null;

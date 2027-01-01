@@ -23,6 +23,12 @@ import { getTenantDetectionConfig } from "@/lib/detections/tenant-config";
 import { getStateStore } from "@/lib/storage/state-store";
 import { memoryStore } from "@/lib/detection/memory-store";
 import { recordIngestionFailure, updateSourceHeartbeat } from "@/lib/health/monitoring";
+import { detectCanaryTokenPresentation } from "@/lib/firewall/decoys";
+import {
+  guardPreAuthIpRateLimit,
+  recordInvalidAuthAttempt,
+  checkPreAuthDropFastOnly,
+} from "@/lib/firewall/self-protect";
 
 export const dynamic = "force-dynamic";
 
@@ -35,6 +41,8 @@ const memoryIngestedEventKeys = new Set<string>();
  */
 async function handleGET(req: NextRequest) {
   try {
+    const ipGuard = await guardPreAuthIpRateLimit(req, "events_read", 120);
+    if (ipGuard) return ipGuard;
     const session = await requireSession(req);
     const { searchParams } = new URL(req.url);
     const requestedOrgId = searchParams.get("orgId") || session.organisationId;
@@ -110,7 +118,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 2. Authenticate Bearer Ingestion Token
+    // 2. Authenticate Bearer Ingestion Token (with pre-auth IP rate guard & invalid-auth cooldown)
+    const preAuthGuard = await guardPreAuthIpRateLimit(req, "events", 300);
+    if (preAuthGuard) {
+      return preAuthGuard;
+    }
+
     const authHeader = req.headers.get("authorization");
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
       recordIngestionFailure("org_acme_corp", "401");
@@ -125,6 +138,19 @@ export async function POST(req: NextRequest) {
     }
 
     const bearerToken = authHeader.substring(7).trim();
+    if (!bearerToken || bearerToken.length > 256) {
+      recordIngestionFailure("org_acme_corp", "401");
+      const cooldownRes = await recordInvalidAuthAttempt(req, "events", 25);
+      if (cooldownRes) return cooldownRes;
+      return NextResponse.json(
+        {
+          error: "INVALID_INGESTION_CREDENTIAL",
+          message: "Ingestion token is invalid, expired, or revoked.",
+        },
+        { status: 401 }
+      );
+    }
+
     let source;
     try {
       source = await verifyIngestionToken(bearerToken);
@@ -136,7 +162,16 @@ export async function POST(req: NextRequest) {
     }
 
     if (!source) {
+      if (bearerToken.startsWith("snt_canary_") || bearerToken.startsWith("snt_honey_")) {
+        await detectCanaryTokenPresentation({
+          rawToken: bearerToken,
+          sourceIp: extractClientIp(req),
+          path: "/api/events",
+        }).catch(() => {});
+      }
       recordIngestionFailure("org_acme_corp", "401");
+      const cooldownRes = await recordInvalidAuthAttempt(req, "events", 25);
+      if (cooldownRes) return cooldownRes;
       return NextResponse.json(
         {
           error: "INVALID_INGESTION_CREDENTIAL",
@@ -144,6 +179,11 @@ export async function POST(req: NextRequest) {
         },
         { status: 401 }
       );
+    }
+
+    const callerDropRes = await checkPreAuthDropFastOnly(req, source.organisationId);
+    if (callerDropRes) {
+      return callerDropRes;
     }
 
     return await runWithTenant(source.organisationId, async () => {
@@ -347,6 +387,25 @@ export async function POST(req: NextRequest) {
           )
         );
 
+        const rawCanaryKey =
+          typeof validData.metadata?.canaryToken === "string"
+            ? validData.metadata.canaryToken
+            : typeof validData.metadata?.honeytokenKey === "string"
+            ? validData.metadata.honeytokenKey
+            : typeof validData.metadata?.apiKey === "string"
+            ? validData.metadata.apiKey
+            : undefined;
+        if (rawCanaryKey) {
+          await detectCanaryTokenPresentation({
+            rawToken: rawCanaryKey,
+            organisationId: source.organisationId,
+            sourceIp: validData.sourceIp,
+            path: typeof sanitizedMetadata?.path === "string" ? sanitizedMetadata.path : "/api/events",
+            eventSourceId: source.id,
+            sourceName: source.name,
+          }).catch(() => {});
+        }
+
         return NextResponse.json(
           {
             success: true,
@@ -486,6 +545,25 @@ export async function POST(req: NextRequest) {
           }
         )
         .catch((e) => console.error(`Detector ${detector.id} error:`, e));
+    }
+
+    const memCanaryKey =
+      typeof validData.metadata?.canaryToken === "string"
+        ? validData.metadata.canaryToken
+        : typeof validData.metadata?.honeytokenKey === "string"
+        ? validData.metadata.honeytokenKey
+        : typeof validData.metadata?.apiKey === "string"
+        ? validData.metadata.apiKey
+        : undefined;
+    if (memCanaryKey) {
+      await detectCanaryTokenPresentation({
+        rawToken: memCanaryKey,
+        organisationId: source.organisationId,
+        sourceIp: validData.sourceIp,
+        path: typeof sanitizedMetadata?.path === "string" ? sanitizedMetadata.path : "/api/events",
+        eventSourceId: source.id,
+        sourceName: source.name,
+      }).catch(() => {});
     }
 
     return NextResponse.json(

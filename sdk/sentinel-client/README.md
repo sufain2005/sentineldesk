@@ -79,3 +79,72 @@ import { createExpressMiddleware } from "@sentineldesk/client/src/express-middle
 const app = express();
 app.use(createExpressMiddleware());
 ```
+
+## Adaptive Firewall Gate (`gate`)
+
+Protects Next.js / Express routes using Sentinel Desk's `/api/firewall/decide` with:
+- **1 s strict timeout** and **fail-open** guarantees (never locks real customers out if Sentinel is offline)
+- **30–60 s in-memory decision caching** per IP + UA + path + pass-token fingerprint
+- **Zero secret/key logging** (API key kept strictly server-side)
+- **Redirect or Embedded challenge support** (`?fw_pass=...`, `x-sentinel-pass`, or `sentinel_fw_pass` HttpOnly cookie)
+
+### Direct `gate(request)` Usage
+
+```ts
+import { gate } from "@sentineldesk/client";
+
+const decision = await gate(req); // { action: "allow" | "challenge" | "block" | "tarpit", ... }
+if (decision.action === "challenge" && decision.redirectUrl) {
+  return Response.redirect(decision.redirectUrl, 302);
+}
+```
+
+### Next.js Firewall Gate (`middleware.ts`)
+
+See runnable example in `examples/nextjs-middleware.example.ts`:
+
+```ts
+import { NextResponse, type NextRequest } from "next/server";
+import { createNextFirewallGate } from "@sentineldesk/client/src/nextjs-middleware";
+
+const evaluateGate = createNextFirewallGate({
+  challengeMode: "redirect", // or "embedded" (serves /__sentinel/challenge)
+  includeDecoy: true,
+});
+
+export async function middleware(req: NextRequest) {
+  const gateRes = await evaluateGate(req);
+  if (gateRes.handled) {
+    if (gateRes.redirectLocation) {
+      return NextResponse.redirect(gateRes.redirectLocation, { status: gateRes.status, headers: gateRes.headers });
+    }
+    return new NextResponse(gateRes.body, { status: gateRes.status, headers: gateRes.headers });
+  }
+  const res = NextResponse.next();
+  if (gateRes.setCookieHeader) {
+    res.headers.append("Set-Cookie", gateRes.setCookieHeader);
+  }
+  return res;
+}
+```
+
+### Express Adaptive Firewall Gate + Embedded Challenge Handler
+
+See runnable example in `examples/express-app.example.ts`:
+
+```ts
+import express from "express";
+import { createExpressFirewallGate } from "@sentineldesk/client/src/express-middleware";
+
+const app = express();
+app.use(express.json());
+app.use(createExpressFirewallGate({ challengeMode: "embedded", includeDecoy: true }));
+```
+
+### Local Demo Site (`localhost:3001` -> `localhost:3000`)
+
+```powershell
+$env:SENTINEL_URL='http://localhost:3000'
+$env:SENTINEL_KEY='snt_ingest_...'
+npm run demo:site
+```

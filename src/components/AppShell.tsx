@@ -7,9 +7,13 @@ import { Header } from "@/components/Header";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const isLoginPage = pathname === "/login" || pathname?.startsWith("/login/");
+  const isStandalonePage =
+    pathname === "/login" ||
+    pathname?.startsWith("/login/") ||
+    pathname === "/fw/challenge" ||
+    pathname?.startsWith("/fw/challenge/");
 
-  if (isLoginPage) {
+  if (isStandalonePage) {
     return (
       <main className="min-h-screen w-full flex items-center justify-center p-4 bg-slate-50 dark:bg-slate-950">
         {children}

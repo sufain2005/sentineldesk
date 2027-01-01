@@ -35,6 +35,25 @@ export interface StateStore {
    * Returns true if newly recorded, false if duplicate.
    */
   acquireIdempotencyKey(key: string, ttlMs?: number): Promise<boolean>;
+
+  /**
+   * Acquires a bounded concurrency lease in the backing store (serverless-safe).
+   * Returns { acquired: true, leaseId } when within maxConcurrency; otherwise { acquired: false }.
+   */
+  acquireConcurrencySlot(
+    key: string,
+    maxConcurrency: number,
+    ttlMs?: number
+  ): Promise<{
+    acquired: boolean;
+    leaseId: string | null;
+    activeCount: number;
+  }>;
+
+  /**
+   * Releases a previously acquired concurrency lease immediately.
+   */
+  releaseConcurrencySlot(key: string, leaseId: string): Promise<void>;
 }
 
 class InMemoryStateStore implements StateStore {
@@ -42,6 +61,7 @@ class InMemoryStateStore implements StateStore {
   private windowHits = new Map<string, number[]>();
   private distinctHits = new Map<string, Map<string, number>>();
   private idempotencyKeys = new Map<string, number>();
+  private concurrencyLeases = new Map<string, Map<string, number>>();
 
   async recordWindowHit(
     key: string,
@@ -88,10 +108,42 @@ class InMemoryStateStore implements StateStore {
     return true;
   }
 
+  async acquireConcurrencySlot(
+    key: string,
+    maxConcurrency: number,
+    ttlMs = 4000
+  ): Promise<{ acquired: boolean; leaseId: string | null; activeCount: number }> {
+    const now = Date.now();
+    let leases = this.concurrencyLeases.get(key);
+    if (!leases) {
+      leases = new Map<string, number>();
+      this.concurrencyLeases.set(key, leases);
+    }
+    for (const [id, exp] of Array.from(leases.entries())) {
+      if (exp <= now) {
+        leases.delete(id);
+      }
+    }
+    if (leases.size >= maxConcurrency) {
+      return { acquired: false, leaseId: null, activeCount: leases.size };
+    }
+    const leaseId = `lease_${now}_${Math.random().toString(36).slice(2, 10)}`;
+    leases.set(leaseId, now + ttlMs);
+    return { acquired: true, leaseId, activeCount: leases.size };
+  }
+
+  async releaseConcurrencySlot(key: string, leaseId: string): Promise<void> {
+    const leases = this.concurrencyLeases.get(key);
+    if (leases) {
+      leases.delete(leaseId);
+    }
+  }
+
   resetForTesting(): void {
     this.windowHits.clear();
     this.distinctHits.clear();
     this.idempotencyKeys.clear();
+    this.concurrencyLeases.clear();
   }
 }
 
@@ -177,6 +229,56 @@ class PostgresStateStore implements StateStore {
       skipDuplicates: true,
     });
     return inserted.count > 0;
+  }
+
+  async acquireConcurrencySlot(
+    key: string,
+    maxConcurrency: number,
+    ttlMs = 4000
+  ): Promise<{ acquired: boolean; leaseId: string | null; activeCount: number }> {
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + ttlMs);
+    const leaseId = `lease_${now.getTime()}_${Math.random().toString(36).slice(2, 10)}`;
+
+    await prisma.stateCounter.deleteMany({
+      where: {
+        bucketKey: key,
+        expiresAt: { lte: now },
+      },
+    });
+
+    await prisma.stateCounter.create({
+      data: {
+        bucketKey: key,
+        member: leaseId,
+        occurredAt: now,
+        expiresAt,
+      },
+    });
+
+    const activeCount = await prisma.stateCounter.count({
+      where: {
+        bucketKey: key,
+        expiresAt: { gt: now },
+      },
+    });
+
+    if (activeCount > maxConcurrency) {
+      await prisma.stateCounter
+        .deleteMany({ where: { bucketKey: key, member: leaseId } })
+        .catch(() => {});
+      return { acquired: false, leaseId: null, activeCount: Math.max(0, activeCount - 1) };
+    }
+
+    return { acquired: true, leaseId, activeCount };
+  }
+
+  async releaseConcurrencySlot(key: string, leaseId: string): Promise<void> {
+    await prisma.stateCounter
+      .deleteMany({
+        where: { bucketKey: key, member: leaseId },
+      })
+      .catch(() => {});
   }
 }
 

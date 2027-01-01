@@ -20,6 +20,18 @@ async function postEvent(payload: Record<string, unknown>) {
   return res.json();
 }
 
+async function postFirewallDecide(payload: Record<string, unknown>) {
+  const res = await fetch(`${BASE_URL}/api/firewall/decide`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${INGEST_KEY}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  return { status: res.status, data: await res.json().catch(() => ({})) };
+}
+
 async function main() {
   console.log("=================================================================");
   console.log(`SENTINEL DESK — LOCAL SIMULATION LAB (${BASE_URL})`);
@@ -145,15 +157,76 @@ async function main() {
     action: "ALLOWED",
   });
 
-  console.log("\nExpected Alerts on http://localhost:3000/alerts:");
+  console.log("8. Running Adaptive Firewall Lab scenarios (/api/firewall/decide, localhost-only)...");
+  let legBlockedCount = 0;
+  for (const path of ["/", "/menu", "/orders", "/about"]) {
+    const res = await postFirewallDecide({
+      ip: "203.0.113.10",
+      ua: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
+      path,
+      method: "GET",
+      account: "normal.visitor@acme.test",
+      headers: {
+        accept: "text/html,application/xhtml+xml",
+        "accept-language": "en-US,en;q=0.9",
+      },
+      outcomeHint: "SUCCESS",
+    });
+    const act = String(res.data?.action || "allow");
+    if (res.status >= 400 || act !== "allow") legBlockedCount++;
+  }
+  console.log(`   - Legitimate user (203.0.113.10): 4 requests sent, blocked/challenged=${legBlockedCount}`);
+
+  // 8b. Firewall Scanner / Recon scenario (198.51.100.88)
+  for (const scanPath of ["/.env", "/.git/config", "/wp-admin", "/phpmyadmin"]) {
+    await postFirewallDecide({
+      ip: "198.51.100.88",
+      ua: "sqlmap/1.7",
+      path: scanPath,
+      method: "GET",
+      headers: {},
+    });
+  }
+
+  // 8c. Firewall Credential Stuffing scenario (198.51.100.77)
+  for (let i = 0; i < 6; i++) {
+    await postFirewallDecide({
+      ip: "198.51.100.77",
+      ua: "python-requests/2.31.0",
+      path: "/api/auth/login",
+      method: "POST",
+      account: `fw.stuff${i}@acme.test`,
+      outcomeHint: "FAILED",
+      headers: {},
+    });
+  }
+
+  // 8d. Firewall Bot-Flood scenario (198.51.100.130)
+  let floodActions = 0;
+  for (let i = 0; i < 28; i++) {
+    const res = await postFirewallDecide({
+      ip: "198.51.100.130",
+      ua: "",
+      path: `/api/orders?page=${i}`,
+      method: "GET",
+      headers: {},
+    });
+    if (res.status === 429 || res.status === 403 || res.data?.action !== "allow") {
+      floodActions++;
+    }
+  }
+  console.log(`   - Bot-flood burst (198.51.100.130): 28 requests sent, non-allow/429 responses=${floodActions}`);
+
+  console.log("\nExpected Alerts on http://localhost:3000/alerts & Decisions on /firewall:");
   console.log("  - [CRITICAL / T1110.001] Brute Force Authentication Burst (sim.bruteforce@acme.test)");
   console.log("  - [HIGH / T1110.003/T1110.004] Credential Stuffing / Password Spraying (198.51.100.77)");
   console.log("  - [HIGH / T1595] Sensitive Path Reconnaissance Detected (198.51.100.88)");
   console.log("  - [HIGH / T1190] Injection Probing Signal (SQLi) (198.51.100.99)");
   console.log("  - [HIGH / T1595 -> T1190] Recon-then-Exploit Chain (198.51.100.120)");
   console.log("  - [CRITICAL / T1078] Account Takeover Chain (sim.ato@acme.test)");
-  console.log("  - [BASELINE] IP 203.0.113.10 should have 0 alerts.");
-  console.log("\nNext: run `npm run simulate:verify` to check detected vs missed alerts.");
+  console.log("  - [FIREWALL] Scanner (198.51.100.88), Credential Stuffing (198.51.100.77), Bot-Flood (198.51.100.130) escalated");
+  console.log("  - [BASELINE] Legitimate IP 203.0.113.10 must have 0 alerts & 0 blocks/challenges.");
+  console.log("\nNext: run `npm run simulate:verify` to check detected / missed / false-positive counts.");
 }
 
 main().catch((err) => {

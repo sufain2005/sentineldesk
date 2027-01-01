@@ -18,6 +18,10 @@ const TENANT_RLS_MODELS = new Set([
   "SecurityAlert",
   "SecurityEvent",
   "TenantDetectionConfig",
+  "FirewallPolicy",
+  "ClientReputation",
+  "FirewallDecision",
+  "FirewallChallenge",
 ]);
 
 interface TenantStoreContext {
@@ -39,6 +43,7 @@ function extractOrgIdFromArgs(args: unknown): string | undefined {
       "organisationId_name",
       "organisationId_ipAddress",
       "organisationId_ipAddress_listType",
+      "organisationId_ipAddress_fingerprint",
     ]) {
       const compound = w[k];
       if (compound && typeof compound === "object" && typeof (compound as Record<string, unknown>).organisationId === "string") {

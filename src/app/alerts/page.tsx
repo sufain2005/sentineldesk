@@ -71,6 +71,17 @@ export default function AlertsPage() {
   const [triageAlert, setTriageAlert] = useState<SecurityAlert | null>(null);
   const [triageNotes, setTriageNotes] = useState<AlertNote[]>([]);
   const [triageTimeline, setTriageTimeline] = useState<SecurityEvent[]>([]);
+  const [triageFirewallDecisions, setTriageFirewallDecisions] = useState<
+    Array<{
+      id: string;
+      ipAddress: string;
+      action: string;
+      outcome: string;
+      scoreAfter: number;
+      path: string;
+      decidedAt: string;
+    }>
+  >([]);
   const [newNoteContent, setNewNoteContent] = useState("");
   const [submittingNote, setSubmittingNote] = useState(false);
 
@@ -187,23 +198,45 @@ export default function AlertsPage() {
     fetchAlerts();
   }, [fetchAlerts]);
 
-  // Open incident triage view
-  const openTriage = async (alert: SecurityAlert) => {
-    setTriageAlert(alert);
-    try {
-      const res = await fetch(`/api/alerts/${alert.id}?orgId=${currentOrg.id}&userId=${currentUser.id}`);
-      if (res.ok) {
-        const data = await res.json();
-        if (data.alert) {
+  // Open incident triage view (supports deep links from /firewall?alertId=...)
+  const openTriage = useCallback(
+    async (alert: SecurityAlert) => {
+      setTriageAlert(alert);
+      setTriageFirewallDecisions([]);
+      try {
+        const res = await fetch(`/api/alerts/${alert.id}?orgId=${currentOrg.id}&userId=${currentUser.id}`);
+        if (res.ok) {
+          const data = await res.json();
+          if (data.alert) {
+            setTriageAlert(data.alert);
+            setTriageNotes(data.alert.notes || []);
+            setTriageTimeline(data.alert.events || []);
+            setTriageFirewallDecisions(data.alert.linkedFirewallDecisions || []);
+          }
+        }
+      } catch (err) {
+        console.error("Failed to load incident details", err);
+      }
+    },
+    [currentOrg.id, currentUser.id]
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const alertIdParam = new URLSearchParams(window.location.search).get("alertId");
+    if (!alertIdParam) return;
+    void fetch(`/api/alerts/${encodeURIComponent(alertIdParam)}?orgId=${currentOrg.id}&userId=${currentUser.id}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.alert) {
           setTriageAlert(data.alert);
           setTriageNotes(data.alert.notes || []);
           setTriageTimeline(data.alert.events || []);
+          setTriageFirewallDecisions(data.alert.linkedFirewallDecisions || []);
         }
-      }
-    } catch (err) {
-      console.error("Failed to load incident details", err);
-    }
-  };
+      })
+      .catch(() => {});
+  }, [currentOrg.id, currentUser.id]);
 
   const openResolveModal = (alert: SecurityAlert) => {
     setResolvingAlert(alert);
@@ -965,6 +998,60 @@ export default function AlertsPage() {
                       <span className="text-[11px] text-slate-500">{formatRelativeTime(evt.timestamp)}</span>
                     </div>
                   ))
+                )}
+              </div>
+
+              {/* Linked Adaptive Firewall Decisions (Bidirectional Link) */}
+              <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-2">
+                    <ShieldAlert className="w-4 h-4 text-indigo-500" />
+                    <span>Linked Firewall Decisions ({triageFirewallDecisions.length})</span>
+                  </h4>
+                  <Link
+                    href={`/firewall?alertId=${encodeURIComponent(triageAlert.id)}${
+                      triageAlert.account.startsWith("ip:")
+                        ? `&ip=${encodeURIComponent(triageAlert.account.slice(3))}`
+                        : triageTimeline[0]?.sourceIp
+                        ? `&ip=${encodeURIComponent(triageTimeline[0].sourceIp)}`
+                        : ""
+                    }`}
+                    className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline inline-flex items-center gap-1"
+                  >
+                    <span>Open in Adaptive Firewall</span>
+                    <ArrowRight className="w-3 h-3" />
+                  </Link>
+                </div>
+
+                {triageFirewallDecisions.length === 0 ? (
+                  <p className="text-xs text-slate-500 italic p-2.5 text-center bg-slate-50 dark:bg-slate-950 rounded-lg">
+                    No Adaptive Firewall decisions matched this incident&apos;s IPs yet.
+                  </p>
+                ) : (
+                  <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                    {triageFirewallDecisions.slice(0, 6).map((fw) => (
+                      <div
+                        key={fw.id}
+                        className="p-2 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs"
+                      >
+                        <div className="flex items-center gap-2 font-mono truncate">
+                          <Link
+                            href={`/firewall?ip=${encodeURIComponent(fw.ipAddress)}`}
+                            className="font-bold text-indigo-600 dark:text-indigo-400 hover:underline"
+                          >
+                            {fw.ipAddress}
+                          </Link>
+                          <span className="px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 text-[10px] font-bold">
+                            {fw.action}
+                          </span>
+                          <span className="text-slate-500 truncate">{fw.path}</span>
+                        </div>
+                        <span className="text-[11px] text-slate-500 shrink-0 ml-2">
+                          Score {fw.scoreAfter} · {formatRelativeTime(fw.decidedAt)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
                 )}
               </div>
             </div>
