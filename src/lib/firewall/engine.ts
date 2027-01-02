@@ -38,9 +38,24 @@ import {
 const SCANNER_UA_REGEX = /\b(sqlmap|nikto|nuclei|masscan|gobuster|dirbuster|hydra|nessus|zgrab|wfuzz|ffuf)\b/i;
 const SENSITIVE_QUERY_PARAM_REGEX = /^(password|passwd|pwd|token|secret|api_?key|key|jwt|session|sid|cookie|auth|credential|code|otp|passcode)$/i;
 
-const memoryReputations = new Map<string, ClientReputationRecord>();
-const memoryDecisions = new Map<string, FirewallDecisionRecord[]>();
-const pendingPersistence = new Set<Promise<void>>();
+const globalForFirewallEngine = globalThis as unknown as {
+  memoryReputations: Map<string, ClientReputationRecord> | undefined;
+  memoryDecisions: Map<string, FirewallDecisionRecord[]> | undefined;
+  pendingPersistence: Set<Promise<void>> | undefined;
+};
+
+const memoryReputations =
+  globalForFirewallEngine.memoryReputations ?? new Map<string, ClientReputationRecord>();
+const memoryDecisions =
+  globalForFirewallEngine.memoryDecisions ?? new Map<string, FirewallDecisionRecord[]>();
+const pendingPersistence =
+  globalForFirewallEngine.pendingPersistence ?? new Set<Promise<void>>();
+
+if (process.env.NODE_ENV !== "production") {
+  globalForFirewallEngine.memoryReputations = memoryReputations;
+  globalForFirewallEngine.memoryDecisions = memoryDecisions;
+  globalForFirewallEngine.pendingPersistence = pendingPersistence;
+}
 
 export function sha256Hex(value: string): string {
   return crypto.createHash("sha256").update(value).digest("hex");

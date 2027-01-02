@@ -282,7 +282,15 @@ class PostgresStateStore implements StateStore {
   }
 }
 
-export const inMemoryStateStore = new InMemoryStateStore();
+const globalForStateStore = globalThis as unknown as {
+  inMemoryStateStore: InMemoryStateStore | undefined;
+};
+
+export const inMemoryStateStore =
+  globalForStateStore.inMemoryStateStore ?? new InMemoryStateStore();
+if (process.env.NODE_ENV !== "production") {
+  globalForStateStore.inMemoryStateStore = inMemoryStateStore;
+}
 export const postgresStateStore = new PostgresStateStore();
 
 /**

@@ -19,11 +19,16 @@ const MAX_VERIFY_BODY_BYTES = 4 * 1024; // 4 KB strict limit
 export async function POST(req: NextRequest) {
   try {
     const clientIp = extractClientIp(req);
-    const rate = await consumeRateLimitBucket({
-      key: `fw:chal:verify:${clientIp}`,
-      limit: 30,
-      windowMs: 60 * 1000,
-    });
+    const { checkPreAuthDropFastOnly } = await import("@/lib/firewall/self-protect");
+    const [rate, dropRes] = await Promise.all([
+      consumeRateLimitBucket({
+        key: `fw:chal:verify:${clientIp}`,
+        limit: 30,
+        windowMs: 60 * 1000,
+      }),
+      checkPreAuthDropFastOnly(req),
+    ]);
+    if (dropRes) return dropRes;
     if (!rate.allowed) {
       return NextResponse.json(
         {
@@ -34,10 +39,6 @@ export async function POST(req: NextRequest) {
         { status: 429, headers: { "Retry-After": String(rate.resetSeconds) } }
       );
     }
-
-    const { checkPreAuthDropFastOnly } = await import("@/lib/firewall/self-protect");
-    const dropRes = await checkPreAuthDropFastOnly(req);
-    if (dropRes) return dropRes;
 
     const contentLength = req.headers.get("content-length");
     if (contentLength && Number(contentLength) > MAX_VERIFY_BODY_BYTES) {

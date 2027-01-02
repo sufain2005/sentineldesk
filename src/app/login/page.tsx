@@ -244,7 +244,7 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col justify-between p-4 sm:p-6 lg:p-8 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white transition-colors">
+    <div className="min-h-screen flex flex-col justify-between p-4 sm:p-6 lg:p-8 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white">
       {/* Top Navbar */}
       <div className="flex items-center justify-between max-w-6xl w-full mx-auto pb-4">
         <Link href="/" className="flex items-center gap-2.5">

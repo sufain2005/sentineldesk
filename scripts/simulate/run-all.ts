@@ -150,7 +150,7 @@ async function main() {
   });
   await new Promise((r) => setTimeout(r, 25));
   await postEvent({
-    eventType: "telemetry.exported",
+    eventType: "data.export",
     account: "sim.ato@acme.test",
     sourceIp: "198.51.100.121",
     severity: "HIGH",
@@ -201,9 +201,9 @@ async function main() {
     });
   }
 
-  // 8d. Firewall Bot-Flood scenario (198.51.100.130)
+  // 8d. Firewall Bot-Flood scenario (198.51.100.130) - 42 rapid hits cross rate (>=30) & flood (>40)
   let floodActions = 0;
-  for (let i = 0; i < 28; i++) {
+  for (let i = 0; i < 42; i++) {
     const res = await postFirewallDecide({
       ip: "198.51.100.130",
       ua: "",
@@ -215,7 +215,7 @@ async function main() {
       floodActions++;
     }
   }
-  console.log(`   - Bot-flood burst (198.51.100.130): 28 requests sent, non-allow/429 responses=${floodActions}`);
+  console.log(`   - Bot-flood burst (198.51.100.130): 42 requests sent, non-allow/429 responses=${floodActions}`);
 
   console.log("\nExpected Alerts on http://localhost:3000/alerts & Decisions on /firewall:");
   console.log("  - [CRITICAL / T1110.001] Brute Force Authentication Burst (sim.bruteforce@acme.test)");

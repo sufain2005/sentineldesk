@@ -2471,6 +2471,20 @@ async function run() {
     });
   }
 
+  // Refresh Admin Sudo token for long remote Neon test runs
+  const phase6SudoToken = await createSessionToken({
+    userId: "usr_admin_morgan",
+    email: "morgan.admin@sentineldesk.internal",
+    name: "Morgan Vance",
+    organisationId: orgA,
+    organisationName: "Acme Corp (FinTech)",
+    organisationSlug: "acme-corp",
+    role: "ADMIN",
+    sessionId: crypto.randomUUID(),
+    isMfaVerified: true,
+    sudoUntil: Math.floor(Date.now() / 1000) + 600,
+  });
+
   // Ensure orgA policy is ENFORCE for self-protection enforcement verification
   await fwPolicyPatch(
     new NextRequest("http://localhost/api/firewall/policy", {
@@ -2478,7 +2492,7 @@ async function run() {
       headers: {
         "Content-Type": "application/json",
         "x-sentinel-csrf": "1",
-        cookie: `${SESSION_COOKIE_NAME}=${acmeAdminSudo}`,
+        cookie: `${SESSION_COOKIE_NAME}=${phase6SudoToken}`,
       },
       body: JSON.stringify({ mode: "ENFORCE", killSwitchEnabled: false }),
     })
@@ -2563,7 +2577,7 @@ async function run() {
       headers: {
         "Content-Type": "application/json",
         "x-sentinel-csrf": "1",
-        cookie: `${SESSION_COOKIE_NAME}=${acmeAdminSudo}`,
+        cookie: `${SESSION_COOKIE_NAME}=${phase6SudoToken}`,
       },
       body: JSON.stringify({
         action: "MANUAL_BLOCK",
@@ -2695,7 +2709,7 @@ async function run() {
     const { GET: alertsRouteGet } = await import("@/app/api/alerts/route");
     const alertsRes = await alertsRouteGet(
       new NextRequest("http://localhost/api/alerts", {
-        headers: { cookie: `${SESSION_COOKIE_NAME}=${acmeAdminSudo}` },
+        headers: { cookie: `${SESSION_COOKIE_NAME}=${phase6SudoToken}` },
       })
     );
     const alertsJson = await alertsRes.json().catch(() => ({}));
@@ -2718,7 +2732,7 @@ async function run() {
     new NextRequest(
       "http://localhost/api/firewall/history?ip='; DROP TABLE \"SecurityEvent\"; --&action=<script>alert(1)</script>",
       {
-        headers: { cookie: `${SESSION_COOKIE_NAME}=${acmeAdminSudo}` },
+        headers: { cookie: `${SESSION_COOKIE_NAME}=${phase6SudoToken}` },
       }
     )
   );
@@ -2728,7 +2742,7 @@ async function run() {
       headers: {
         "Content-Type": "application/json",
         "x-sentinel-csrf": "1",
-        cookie: `${SESSION_COOKIE_NAME}=${acmeAdminSudo}`,
+        cookie: `${SESSION_COOKIE_NAME}=${phase6SudoToken}`,
       },
       body: JSON.stringify({
         action: "MANUAL_BLOCK",

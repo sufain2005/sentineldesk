@@ -52,7 +52,16 @@ export const MAX_CORRELATION_WINDOW_SEC = 3600;
 export const MAX_CORRELATION_STEPS = 5;
 export const MAX_DRY_RUN_EVENTS = 500;
 
-const memoryRules = new Map<string, CorrelationRuleRecord[]>();
+const globalForCorrelation = globalThis as unknown as {
+  memoryRules: Map<string, CorrelationRuleRecord[]> | undefined;
+};
+
+const memoryRules =
+  globalForCorrelation.memoryRules ?? new Map<string, CorrelationRuleRecord[]>();
+
+if (process.env.NODE_ENV !== "production") {
+  globalForCorrelation.memoryRules = memoryRules;
+}
 
 function buildBuiltinRules(organisationId: string): CorrelationRuleRecord[] {
   const now = new Date().toISOString();

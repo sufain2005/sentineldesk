@@ -39,7 +39,16 @@ export interface SuspiciousIpSummary {
   reputationScore?: number | null;
 }
 
-const memoryIpLists = new Map<string, IpListRecord[]>();
+const globalForIpIntel = globalThis as unknown as {
+  memoryIpLists: Map<string, IpListRecord[]> | undefined;
+};
+
+const memoryIpLists =
+  globalForIpIntel.memoryIpLists ?? new Map<string, IpListRecord[]>();
+
+if (process.env.NODE_ENV !== "production") {
+  globalForIpIntel.memoryIpLists = memoryIpLists;
+}
 
 function isPrivateIpv4(ip: string): boolean {
   const parts = ip.split(".").map((n) => Number(n));

@@ -32,7 +32,16 @@ export const DEFAULT_FIREWALL_WEIGHTS: FirewallSignalWeights = {
 
 const VALID_SIGNAL_CODES = new Set<string>(Object.keys(DEFAULT_FIREWALL_WEIGHTS));
 
-const memoryPolicies = new Map<string, FirewallPolicyRecord>();
+const globalForFirewallPolicy = globalThis as unknown as {
+  memoryPolicies: Map<string, FirewallPolicyRecord> | undefined;
+};
+
+const memoryPolicies =
+  globalForFirewallPolicy.memoryPolicies ?? new Map<string, FirewallPolicyRecord>();
+
+if (process.env.NODE_ENV !== "production") {
+  globalForFirewallPolicy.memoryPolicies = memoryPolicies;
+}
 
 export function makeDefaultFirewallPolicy(organisationId: string): FirewallPolicyRecord {
   const now = new Date().toISOString();

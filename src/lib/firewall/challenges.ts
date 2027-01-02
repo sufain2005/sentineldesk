@@ -48,7 +48,16 @@ const CHALLENGE_TTL_MS = 3 * 60 * 1000; // 3 minutes
 const PASS_TOKEN_TTL_MS = 15 * 60 * 1000; // 15 minutes
 const COOLDOWN_MS = 60 * 1000; // 1 minute cooldown on max attempts
 
-const memoryChallenges = new Map<string, FirewallChallengeRecord>();
+const globalForFirewallChallenges = globalThis as unknown as {
+  memoryChallenges: Map<string, FirewallChallengeRecord> | undefined;
+};
+
+const memoryChallenges =
+  globalForFirewallChallenges.memoryChallenges ?? new Map<string, FirewallChallengeRecord>();
+
+if (process.env.NODE_ENV !== "production") {
+  globalForFirewallChallenges.memoryChallenges = memoryChallenges;
+}
 
 function sha256Hex(value: string): string {
   return crypto.createHash("sha256").update(value).digest("hex");

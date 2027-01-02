@@ -9,7 +9,16 @@ import { getFirewallPolicy } from "./policy";
 const SENTINEL_SELF_ORG_ID = process.env.SENTINEL_SELF_PROTECT_ORG_ID || "org_acme_corp";
 
 // Lightweight per-process hot cache for invalid-auth lockouts (DB-backed via RateLimitBucket too)
-const memoryInvalidAuthLocks = new Map<string, number>();
+const globalForSelfProtect = globalThis as unknown as {
+  memoryInvalidAuthLocks: Map<string, number> | undefined;
+};
+
+const memoryInvalidAuthLocks =
+  globalForSelfProtect.memoryInvalidAuthLocks ?? new Map<string, number>();
+
+if (process.env.NODE_ENV !== "production") {
+  globalForSelfProtect.memoryInvalidAuthLocks = memoryInvalidAuthLocks;
+}
 
 export async function readBoundedJsonBody(
   req: NextRequest,

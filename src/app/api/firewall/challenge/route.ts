@@ -12,11 +12,16 @@ export const dynamic = "force-dynamic";
 export async function GET(req: NextRequest) {
   try {
     const clientIp = extractClientIp(req);
-    const rate = await consumeRateLimitBucket({
-      key: `fw:chal:get:${clientIp}`,
-      limit: 30,
-      windowMs: 60 * 1000,
-    });
+    const { checkPreAuthDropFastOnly } = await import("@/lib/firewall/self-protect");
+    const [rate, dropRes] = await Promise.all([
+      consumeRateLimitBucket({
+        key: `fw:chal:get:${clientIp}`,
+        limit: 30,
+        windowMs: 60 * 1000,
+      }),
+      checkPreAuthDropFastOnly(req),
+    ]);
+    if (dropRes) return dropRes;
     if (!rate.allowed) {
       return NextResponse.json(
         {
@@ -27,10 +32,6 @@ export async function GET(req: NextRequest) {
         { status: 429, headers: { "Retry-After": String(rate.resetSeconds) } }
       );
     }
-
-    const { checkPreAuthDropFastOnly } = await import("@/lib/firewall/self-protect");
-    const dropRes = await checkPreAuthDropFastOnly(req);
-    if (dropRes) return dropRes;
 
     const token =
       req.nextUrl.searchParams.get("c") ||
